@@ -1,0 +1,99 @@
+<resources>
+    <string name="app_name">PageLens</string>
+
+    <!-- Navigation & Tabs -->
+    <string name="nav_scan_bn">স্ক্যান</string>
+    <string name="nav_scan_en">Scan</string>
+    <string name="nav_saved_bn">সংরক্ষিত</string>
+    <string name="nav_saved_en">Saved</string>
+
+    <!-- OCR Modes -->
+    <string name="mode_ai_bn">AI (বাংলা + EN)</string>
+    <string name="mode_ai_en">AI (Bangla + EN)</string>
+    <string name="mode_offline_bn">অফলাইন (EN)</string>
+    <string name="mode_offline_en">Offline (EN)</string>
+    <string name="mode_ai_hint_bn">বাংলা, ইংরেজি ও যুক্তাক্ষর নিখুঁতভাবে স্ক্যান করে (ইন্টারনেট প্রয়োজন)</string>
+    <string name="mode_ai_hint_en">Extracts Bangla, English &amp; complex book text accurately (Internet needed)</string>
+    <string name="mode_offline_hint_bn">ইন্টারনেট ছাড়াই ইংরেজি বইয়ের লেখা সাথে সাথে স্ক্যান করে</string>
+    <string name="mode_offline_hint_en">100% offline instant extraction for English &amp; Latin books</string>
+
+    <!-- Camera & Capture -->
+    <string name="camera_guide_bn">বইয়ের পাতা ফ্রেমের ভেতরে রাখুন</string>
+    <string name="camera_guide_en">Align the book page inside the frame</string>
+    <string name="capture_cd_bn">ছবি তুলুন</string>
+    <string name="capture_cd_en">Capture page</string>
+    <string name="gallery_bn">গ্যালারি</string>
+    <string name="gallery_en">Gallery</string>
+    <string name="flash_cd_bn">ফ্ল্যাশ লাইট</string>
+    <string name="flash_cd_en">Toggle torch</string>
+    <string name="camera_perm_title_bn">বই স্ক্যান করতে ক্যামেরা অনুমতি দিন</string>
+    <string name="camera_perm_title_en">Allow Camera Access to Scan Books</string>
+    <string name="camera_perm_desc_bn">ক্যামেরা দিয়ে বইয়ের পাতার ছবি তুলে সাথে সাথে টেক্সট কপি করুন। অথবা ক্যামেরা ছাড়াই গ্যালারি থেকে ছবি বেছে নিন।</string>
+    <string name="camera_perm_desc_en">Point your camera at any book page to extract editable, copyable text—or pick an image directly from your gallery.</string>
+    <string name="allow_camera_bn">ক্যামেরা চালু করুন</string>
+    <string name="allow_camera_en">Enable Camera</string>
+    <string name="pick_photo_bn">গ্যালারি থেকে ছবি নিন</string>
+    <string name="pick_photo_en">Pick Photo from Gallery</string>
+
+    <!-- Processing & Errors -->
+    <string name="extracting_ai_bn">AI দিয়ে বইয়ের লেখা পড়া হচ্ছে…</string>
+    <string name="extracting_ai_en">Reading book text with AI…</string>
+    <string name="extracting_offline_bn">অফলাইনে লেখা স্ক্যান হচ্ছে…</string>
+    <string name="extracting_offline_en">Scanning text offline…</string>
+    <string name="no_text_found_bn">ছবিতে কোনো স্পষ্ট লেখা পাওয়া যায়নি। আরেকটু পরিষ্কার আলোয় ছবি তুলে চেষ্টা করুন।</string>
+    <string name="no_text_found_en">No clear text detected. Try capturing with better lighting and focus.</string>
+    <string name="offline_bangla_tip_bn">টিপস: বাংলা বইয়ের জন্য উপরের \"AI (বাংলা + EN)\" মোড বেছে নিন।</string>
+    <string name="offline_bangla_tip_en">Tip: Switch to \"AI (Bangla + EN)\" above for Bengali script.</string>
+
+    <!-- Result Editor & Copy Actions -->
+    <string name="result_title_bn">স্ক্যান করা টেক্সট</string>
+    <string name="result_title_en">Extracted Text</string>
+    <string name="copy_all_bn">সব কপি করুন</string>
+    <string name="copy_all_en">Copy All</string>
+    <string name="copied_toast_bn">টেক্সট কপি হয়েছে! এখন যেকোনো জায়গায় পেস্ট করতে পারবেন।</string>
+    <string name="copied_toast_en">Copied to clipboard! Ready to paste anywhere.</string>
+    <string name="share_bn">শেয়ার</string>
+    <string name="share_en">Share</string>
+    <string name="listen_bn">শুনুন</string>
+    <string name="listen_en">Listen</string>
+    <string name="stop_listen_bn">থামান</string>
+    <string name="stop_listen_en">Stop</string>
+    <string name="edit_mode_bn">এডিট</string>
+    <string name="edit_mode_en">Edit</string>
+    <string name="select_mode_bn">সিলেক্ট ও কপি</string>
+    <string name="select_mode_en">Select &amp; Copy</string>
+    <string name="save_bn">সংরক্ষণ</string>
+    <string name="save_en">Save</string>
+    <string name="saved_toast_bn">সংরক্ষিত তালিকায় যোগ হয়েছে</string>
+    <string name="saved_toast_en">Saved to library</string>
+    <string name="summarize_bn">সারাংশ</string>
+    <string name="summarize_en">Summarize</string>
+    <string name="translate_bn">অনুবাদ (BN↔EN)</string>
+    <string name="translate_en">Translate (BN↔EN)</string>
+    <string name="ai_transforming_bn">AI কাজ করছে…</string>
+    <string name="ai_transforming_en">Processing with AI…</string>
+    <string name="scan_title_hint_bn">বই বা পৃষ্ঠার শিরোনাম (ঐচ্ছিক)</string>
+    <string name="scan_title_hint_en">Book or page title (optional)</string>
+    <string name="select_tip_bn">নির্দিষ্ট অংশ কপি করতে লেখার ওপর ট্যাপ করে ধরে রাখুন</string>
+    <string name="select_tip_en">Long-press any word to select and copy a portion</string>
+
+    <!-- History / Saved Screen -->
+    <string name="saved_header_bn">সংরক্ষিত পাতাসমূহ</string>
+    <string name="saved_header_en">Saved Book Pages</string>
+    <string name="search_hint_bn">স্ক্যান করা লেখা খুঁজুন…</string>
+    <string name="search_hint_en">Search extracted text…</string>
+    <string name="filter_all_bn">সব</string>
+    <string name="filter_all_en">All</string>
+    <string name="empty_saved_title_bn">এখনো কোনো স্ক্যান সংরক্ষিত নেই</string>
+    <string name="empty_saved_title_en">No saved scans yet</string>
+    <string name="empty_saved_desc_bn">বইয়ের পাতার ছবি তুললে বা গ্যালারি থেকে স্ক্যান করলে তা এখানে সহজে কপি-পেস্টের জন্য জমা থাকবে।</string>
+    <string name="empty_saved_desc_en">Capture a book page or import a photo to keep your extracted quotes ready for copy and paste.</string>
+    <string name="scan_first_bn">প্রথম পাতা স্ক্যান করুন</string>
+    <string name="scan_first_en">Scan Your First Page</string>
+    <string name="delete_cd_bn">মুছে ফেলুন</string>
+    <string name="delete_cd_en">Delete scan</string>
+    <string name="close_cd_bn">বন্ধ করুন</string>
+    <string name="close_cd_en">Close</string>
+    <string name="retry_bn">আবার চেষ্টা করুন</string>
+    <string name="retry_en">Try Again</string>
+</resources>
