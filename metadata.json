@@ -1,6 +1,6 @@
 {
-  "name": "PageLens",
-  "description": "Camera book text scanner with offline English OCR and AI-powered Bengali & English text extraction for instant copy and paste.",
+  "name": "Anomah Lens",
+  "description": "Offline-first Bengali and English book page OCR scanner with shadow-removal preprocessing, layout formatting, and optional online AI helpers.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

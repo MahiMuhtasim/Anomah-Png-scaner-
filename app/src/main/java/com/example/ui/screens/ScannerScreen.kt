@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.OfflineBolt
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -71,14 +71,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.OcrMode
 import com.example.data.local.ScanRecord
 import com.example.ui.ScanUiState
 import com.example.ui.components.CameraScannerView
 import com.example.ui.components.rememberCameraCaptureController
+import com.example.ui.theme.FrauncesFontFamily
+import com.example.ui.theme.InkNavyDeep
+import com.example.ui.theme.PaperIvory
+import com.example.ui.theme.SageSoft
 import java.io.File
 
 @Composable
@@ -149,11 +155,21 @@ fun ScannerScreen(
         }
 
         if (hasCameraPermission) {
+            // Sleek Editorial Studio Top HUD
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xCC090E13),
+                                Color(0x66090E13),
+                                Color.Transparent
+                            )
+                        )
+                    )
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -161,44 +177,61 @@ fun ScannerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = { torchEnabled = !torchEnabled },
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = Color.Black.copy(alpha = 0.52f),
-                            contentColor = if (torchEnabled) MaterialTheme.colorScheme.secondary else Color.White
-                        ),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("torch_button")
-                    ) {
-                        Icon(
-                            imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                            contentDescription = stringResource(
-                                if (isBengaliUi) R.string.flash_cd_bn else R.string.flash_cd_en
-                            )
-                        )
-                    }
-
-                    // 100% Offline Badge
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.90f),
-                        contentColor = Color.White
+                        color = Color(0x990D151B),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        IconButton(
+                            onClick = { torchEnabled = !torchEnabled },
+                            colors = IconButtonDefaults.iconButtonColors(
+                                contentColor = if (torchEnabled) MaterialTheme.colorScheme.secondary else Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("torch_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.OfflineBolt,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                                contentDescription = stringResource(
+                                    if (isBengaliUi) R.string.flash_cd_bn else R.string.flash_cd_en
+                                ),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    // Minimal Editorial Brand Pill with Offline Indicator & Version
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0x990D151B),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(SageSoft)
                             )
                             Text(
-                                text = if (isBengaliUi) "১০০% অফলাইন স্ক্যানার" else "100% Offline Scanner",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontFamily = FrauncesFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.2.sp
+                                ),
+                                color = Color.White
+                            )
+                            Text(
+                                text = BuildConfig.VERSION_NAME,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.62f)
                             )
                         }
                     }
@@ -206,7 +239,8 @@ fun ScannerScreen(
                     Surface(
                         onClick = onToggleLanguage,
                         shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.52f),
+                        color = Color(0x990D151B),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                         contentColor = Color.White,
                         modifier = Modifier
                             .height(48.dp)
@@ -215,7 +249,7 @@ fun ScannerScreen(
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Translate,
@@ -238,35 +272,9 @@ fun ScannerScreen(
                     onSelectMode = onSelectMode,
                     darkOverlay = true
                 )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.48f),
-                    contentColor = Color.White
-                ) {
-                    Text(
-                        text = stringResource(
-                            when (ocrMode) {
-                                OcrMode.OFFLINE_BENGALI_MIXED ->
-                                    if (isBengaliUi) R.string.mode_bn_en_hint_bn else R.string.mode_bn_en_hint_en
-                                OcrMode.OFFLINE_BENGALI ->
-                                    if (isBengaliUi) R.string.mode_bn_only_hint_bn else R.string.mode_bn_only_hint_en
-                                OcrMode.OFFLINE_ENGLISH ->
-                                    if (isBengaliUi) R.string.mode_en_only_hint_bn else R.string.mode_en_only_hint_en
-                            }
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
 
-            // Bottom Camera Capture Dock
+            // Bottom Precision Shutter Dock
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -275,20 +283,30 @@ fun ScannerScreen(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.72f)
+                                Color(0xAA080C10),
+                                Color(0xEB080C10)
                             )
                         )
                     )
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = stringResource(
-                        if (isBengaliUi) R.string.camera_guide_bn else R.string.camera_guide_en
+                        when (ocrMode) {
+                            OcrMode.OFFLINE_BENGALI_MIXED ->
+                                if (isBengaliUi) R.string.mode_bn_en_hint_bn else R.string.mode_bn_en_hint_en
+                            OcrMode.OFFLINE_BENGALI ->
+                                if (isBengaliUi) R.string.mode_bn_only_hint_bn else R.string.mode_bn_only_hint_en
+                            OcrMode.OFFLINE_ENGLISH ->
+                                if (isBengaliUi) R.string.mode_en_only_hint_bn else R.string.mode_en_only_hint_en
+                        }
                     ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.92f),
-                    textAlign = TextAlign.Center
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.84f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -315,8 +333,9 @@ fun ScannerScreen(
                         Box(
                             modifier = Modifier
                                 .size(50.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.16f)),
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -325,29 +344,30 @@ fun ScannerScreen(
                                     if (isBengaliUi) R.string.gallery_bn else R.string.gallery_en
                                 ),
                                 tint = Color.White,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(5.dp))
                         Text(
                             text = stringResource(
                                 if (isBengaliUi) R.string.gallery_bn else R.string.gallery_en
                             ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White
+                            color = Color.White.copy(alpha = 0.90f)
                         )
                     }
 
+                    // Tactile Dual-Ring Optical Shutter Button
                     Box(
                         modifier = Modifier
-                            .size(80.dp)
+                            .size(78.dp)
                             .clip(CircleShape)
-                            .border(3.5.dp, Color.White, CircleShape)
+                            .border(2.5.dp, Color.White.copy(alpha = 0.92f), CircleShape)
                             .padding(6.dp)
                             .clip(CircleShape)
                             .background(
-                                if (isExtracting) MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
-                                else MaterialTheme.colorScheme.secondary
+                                if (isExtracting) PaperIvory.copy(alpha = 0.65f)
+                                else PaperIvory
                             )
                             .clickable(enabled = !isExtracting) {
                                 cameraController.capturePhoto(
@@ -360,9 +380,9 @@ fun ScannerScreen(
                     ) {
                         if (isExtracting) {
                             CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 3.dp,
-                                modifier = Modifier.size(28.dp)
+                                color = InkNavyDeep,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(26.dp)
                             )
                         } else {
                             Icon(
@@ -370,8 +390,8 @@ fun ScannerScreen(
                                 contentDescription = stringResource(
                                     if (isBengaliUi) R.string.capture_cd_bn else R.string.capture_cd_en
                                 ),
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp)
+                                tint = InkNavyDeep,
+                                modifier = Modifier.size(28.dp)
                             )
                         }
                     }
@@ -388,8 +408,8 @@ fun ScannerScreen(
                             Box(
                                 modifier = Modifier
                                     .size(50.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .border(1.5.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -408,11 +428,11 @@ fun ScannerScreen(
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(5.dp))
                             Text(
                                 text = if (isBengaliUi) "শেষ স্ক্যান" else "Last",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White
+                                color = Color.White.copy(alpha = 0.90f)
                             )
                         }
                     } else {
@@ -434,17 +454,18 @@ fun ScannerScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.74f))
+                        .background(Color.Black.copy(alpha = 0.72f))
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 6.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        tonalElevation = 4.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 420.dp)
+                            .widthIn(max = 400.dp)
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
@@ -452,8 +473,8 @@ fun ScannerScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.size(38.dp)
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(36.dp)
                             )
                             Text(
                                 text = stringResource(
@@ -501,10 +522,11 @@ fun ScannerScreen(
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 6.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        tonalElevation = 4.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 440.dp)
+                            .widthIn(max = 420.dp)
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
@@ -515,7 +537,7 @@ fun ScannerScreen(
                                 imageVector = Icons.Rounded.WarningAmber,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(36.dp)
                             )
                             Text(
                                 text = errorMessage,
@@ -551,13 +573,20 @@ private fun OcrModePillSelector(
     darkOverlay: Boolean
 ) {
     val containerColor = if (darkOverlay) {
-        Color.Black.copy(alpha = 0.56f)
+        Color(0xA60D151B)
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
+    val borderStroke = if (darkOverlay) {
+        BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+
     Surface(
         shape = CircleShape,
-        color = containerColor
+        color = containerColor,
+        border = borderStroke
     ) {
         Row(
             modifier = Modifier
@@ -569,7 +598,6 @@ private fun OcrModePillSelector(
             ModeChipItem(
                 selected = ocrMode == OcrMode.OFFLINE_BENGALI_MIXED,
                 label = stringResource(if (isBengaliUi) R.string.mode_bn_en_bn else R.string.mode_bn_en_en),
-                selectedColor = MaterialTheme.colorScheme.tertiary,
                 darkOverlay = darkOverlay,
                 onClick = { onSelectMode(OcrMode.OFFLINE_BENGALI_MIXED) },
                 modifier = Modifier.testTag("mode_bn_en_chip")
@@ -577,7 +605,6 @@ private fun OcrModePillSelector(
             ModeChipItem(
                 selected = ocrMode == OcrMode.OFFLINE_BENGALI,
                 label = stringResource(if (isBengaliUi) R.string.mode_bn_only_bn else R.string.mode_bn_only_en),
-                selectedColor = MaterialTheme.colorScheme.secondary,
                 darkOverlay = darkOverlay,
                 onClick = { onSelectMode(OcrMode.OFFLINE_BENGALI) },
                 modifier = Modifier.testTag("mode_bn_only_chip")
@@ -585,7 +612,6 @@ private fun OcrModePillSelector(
             ModeChipItem(
                 selected = ocrMode == OcrMode.OFFLINE_ENGLISH,
                 label = stringResource(if (isBengaliUi) R.string.mode_en_only_bn else R.string.mode_en_only_en),
-                selectedColor = MaterialTheme.colorScheme.primary,
                 darkOverlay = darkOverlay,
                 onClick = { onSelectMode(OcrMode.OFFLINE_ENGLISH) },
                 modifier = Modifier.testTag("mode_en_only_chip")
@@ -598,15 +624,19 @@ private fun OcrModePillSelector(
 private fun ModeChipItem(
     selected: Boolean,
     label: String,
-    selectedColor: Color,
     darkOverlay: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bgColor = if (selected) selectedColor else Color.Transparent
+    val bgColor = when {
+        selected && darkOverlay -> PaperIvory
+        selected -> MaterialTheme.colorScheme.primary
+        else -> Color.Transparent
+    }
     val contentColor = when {
-        selected -> Color.White
-        darkOverlay -> Color.White.copy(alpha = 0.85f)
+        selected && darkOverlay -> InkNavyDeep
+        selected -> MaterialTheme.colorScheme.onPrimary
+        darkOverlay -> Color.White.copy(alpha = 0.80f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -615,10 +645,10 @@ private fun ModeChipItem(
         shape = CircleShape,
         color = bgColor,
         contentColor = contentColor,
-        modifier = modifier.height(38.dp)
+        modifier = modifier.height(36.dp)
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 13.dp),
+            modifier = Modifier.padding(horizontal = 14.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -656,11 +686,20 @@ private fun CameraPermissionFallbackContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
+            Column {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = FrauncesFontFamily
+                    ),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = BuildConfig.VERSION_NAME,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             FilledTonalButton(
                 onClick = onToggleLanguage,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
@@ -687,18 +726,24 @@ private fun CameraPermissionFallbackContent(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        Image(
-            painter = painterResource(id = R.drawable.img_scan_hero_1797226564464),
-            contentDescription = stringResource(
-                if (isBengaliUi) R.string.camera_perm_title_bn else R.string.camera_perm_title_en
-            ),
-            contentScale = ContentScale.Crop,
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 540.dp)
-                .height(210.dp)
-                .clip(MaterialTheme.shapes.large)
-        )
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_scan_hero_1797226564464),
+                contentDescription = stringResource(
+                    if (isBengaliUi) R.string.camera_perm_title_bn else R.string.camera_perm_title_en
+                ),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp)
+            )
+        }
 
         Spacer(modifier = Modifier.height(24.dp))
 

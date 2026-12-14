@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -19,24 +20,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
-import androidx.compose.material.icons.rounded.OfflineBolt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,10 +56,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.OcrMode
 import com.example.data.local.ScanRecord
 import com.example.ui.HistoryFilter
+import com.example.ui.theme.FrauncesFontFamily
 import com.example.ui.theme.NotoBengaliFontFamily
 import java.io.File
 
@@ -92,6 +95,7 @@ fun HistoryScreen(
     ) {
         Spacer(modifier = Modifier.height(14.dp))
 
+        // Editorial Library Header with Brand & Version
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -99,32 +103,32 @@ fun HistoryScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bookmarks,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
+            Column {
                 Text(
                     text = stringResource(
                         if (isBengaliUi) R.string.saved_header_bn else R.string.saved_header_en
                     ),
-                    style = MaterialTheme.typography.headlineSmall
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = FrauncesFontFamily
+                    )
+                )
+                Text(
+                    text = "${stringResource(R.string.app_name)} • ${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (scans.isNotEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Text(
-                        text = "${scans.size}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        text = if (isBengaliUi) "${scans.size}টি পাতা" else "${scans.size} saved",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -132,6 +136,7 @@ fun HistoryScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
+        // Clean Tonal Search Input
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
@@ -143,7 +148,11 @@ fun HistoryScreen(
                 )
             },
             leadingIcon = {
-                Icon(imageVector = Icons.Rounded.Search, contentDescription = null)
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
@@ -158,7 +167,13 @@ fun HistoryScreen(
                 }
             },
             singleLine = true,
-            shape = MaterialTheme.shapes.large,
+            shape = CircleShape,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 680.dp)
@@ -173,9 +188,15 @@ fun HistoryScreen(
                 .widthIn(max = 680.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val chipColors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+            )
             FilterChip(
                 selected = activeFilter == HistoryFilter.ALL,
                 onClick = { onFilterChange(HistoryFilter.ALL) },
+                colors = chipColors,
+                shape = CircleShape,
                 label = {
                     Text(
                         stringResource(
@@ -188,30 +209,20 @@ fun HistoryScreen(
             FilterChip(
                 selected = activeFilter == HistoryFilter.BENGALI,
                 onClick = { onFilterChange(HistoryFilter.BENGALI) },
+                colors = chipColors,
+                shape = CircleShape,
                 label = {
                     Text(if (isBengaliUi) "বাংলা / মিশ্র" else "Bangla / Mixed")
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.OfflineBolt,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
                 },
                 modifier = Modifier.testTag("filter_bengali_chip")
             )
             FilterChip(
                 selected = activeFilter == HistoryFilter.ENGLISH,
                 onClick = { onFilterChange(HistoryFilter.ENGLISH) },
+                colors = chipColors,
+                shape = CircleShape,
                 label = {
                     Text(stringResource(if (isBengaliUi) R.string.mode_en_only_bn else R.string.mode_en_only_en))
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.OfflineBolt,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
                 },
                 modifier = Modifier.testTag("filter_english_chip")
             )
@@ -233,15 +244,19 @@ fun HistoryScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_scan_hero_1797226564464),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(160.dp)
-                            .clip(MaterialTheme.shapes.large)
-                    )
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_scan_hero_1797226564464),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                        )
+                    }
                     Text(
                         text = stringResource(
                             if (isBengaliUi) R.string.empty_saved_title_bn else R.string.empty_saved_title_en
@@ -320,9 +335,10 @@ private fun SavedScanCard(
         onClick = onOpen,
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
+            containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("history_card_${record.id}")
@@ -330,7 +346,7 @@ private fun SavedScanCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -340,14 +356,17 @@ private fun SavedScanCard(
             ) {
                 val imgFile = record.imagePath?.let { File(it) }
                 if (imgFile != null && imgFile.exists()) {
-                    AsyncImage(
-                        model = imgFile,
-                        contentDescription = record.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(MaterialTheme.shapes.small)
-                    )
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        AsyncImage(
+                            model = imgFile,
+                            contentDescription = record.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(52.dp)
+                        )
+                    }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -359,34 +378,19 @@ private fun SavedScanCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(3.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Text(
-                                text = when (parsedMode) {
-                                    OcrMode.OFFLINE_BENGALI_MIXED -> if (isBengaliUi) "বাংলা+EN" else "BN+EN"
-                                    OcrMode.OFFLINE_BENGALI -> if (isBengaliUi) "বাংলা" else "Bangla"
-                                    OcrMode.OFFLINE_ENGLISH -> if (isBengaliUi) "ইংরেজি" else "English"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                        Text(
-                            text = timeAgo,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "${
+                            when (parsedMode) {
+                                OcrMode.OFFLINE_BENGALI_MIXED -> if (isBengaliUi) "বাংলা+EN" else "BN+EN"
+                                OcrMode.OFFLINE_BENGALI -> if (isBengaliUi) "বাংলা" else "Bangla"
+                                OcrMode.OFFLINE_ENGLISH -> if (isBengaliUi) "ইংরেজি" else "English"
+                            }
+                        } • $timeAgo",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
-                // Quick Copy Action
                 IconButton(
                     onClick = onCopy,
                     modifier = Modifier
@@ -417,6 +421,11 @@ private fun SavedScanCard(
                     )
                 }
             }
+
+            HorizontalDivider(
+                thickness = 0.6.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            )
 
             Text(
                 text = record.extractedText,

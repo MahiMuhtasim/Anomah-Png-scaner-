@@ -11,6 +11,10 @@ import java.io.File
 import java.io.FileOutputStream
 
 class OfflineTesseractOcr(private val context: Context) {
+    companion object {
+        private const val MODEL_VERSION_MARKER = ".tessdata_best_v1"
+    }
+
     private val initMutex = Mutex()
     private val dataRootDir by lazy { File(context.filesDir, "tesseract") }
     private val tessDataDir by lazy { File(dataRootDir, "tessdata") }
@@ -20,13 +24,18 @@ class OfflineTesseractOcr(private val context: Context) {
             if (!tessDataDir.exists()) {
                 tessDataDir.mkdirs()
             }
-            copyAssetIfMissing("tessdata/ben.traineddata", File(tessDataDir, "ben.traineddata"))
-            copyAssetIfMissing("tessdata/eng.traineddata", File(tessDataDir, "eng.traineddata"))
+            val markerFile = File(tessDataDir, MODEL_VERSION_MARKER)
+            val forceRefresh = !markerFile.exists()
+            copyAsset("tessdata/ben.traineddata", File(tessDataDir, "ben.traineddata"), forceRefresh)
+            copyAsset("tessdata/eng.traineddata", File(tessDataDir, "eng.traineddata"), forceRefresh)
+            if (forceRefresh) {
+                markerFile.writeText("tessdata_best_v1")
+            }
         }
     }
 
-    private fun copyAssetIfMissing(assetPath: String, destFile: File) {
-        if (destFile.exists() && destFile.length() > 100_000L) return
+    private fun copyAsset(assetPath: String, destFile: File, forceOverwrite: Boolean) {
+        if (!forceOverwrite && destFile.exists() && destFile.length() > 500_000L) return
         context.assets.open(assetPath).use { input ->
             FileOutputStream(destFile).use { output ->
                 input.copyTo(output)
@@ -37,7 +46,7 @@ class OfflineTesseractOcr(private val context: Context) {
     suspend fun recognize(bitmap: Bitmap, languageCode: String): String {
         ensureTrainedDataReady()
         return withContext(Dispatchers.Default) {
-            val enhanced = BookLayoutFormatter.enhanceBookPageForOcr(bitmap)
+            val adaptiveBitmap = BookLayoutFormatter.enhanceBookPageAdaptive(bitmap)
             val tess = TessBaseAPI()
             try {
                 val initialized = tess.init(dataRootDir.absolutePath, languageCode)
@@ -45,13 +54,18 @@ class OfflineTesseractOcr(private val context: Context) {
                     error("Offline OCR engine could not load language data ($languageCode).")
                 }
                 tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
-                tess.setImage(enhanced)
+                tess.setVariable("user_defined_dpi", "300")
+                tess.setVariable("preserve_interword_spaces", "1")
+                tess.setImage(adaptiveBitmap)
                 val rawText = tess.utF8Text ?: ""
-                BookLayoutFormatter.normalizeBookWhitespace(rawText)
+                BookLayoutFormatter.postProcessOfflineText(
+                    raw = rawText,
+                    isBengaliMode = languageCode.contains("ben")
+                )
             } finally {
                 tess.recycle()
-                if (enhanced !== bitmap && !enhanced.isRecycled) {
-                    enhanced.recycle()
+                if (adaptiveBitmap !== bitmap && !adaptiveBitmap.isRecycled) {
+                    adaptiveBitmap.recycle()
                 }
             }
         }

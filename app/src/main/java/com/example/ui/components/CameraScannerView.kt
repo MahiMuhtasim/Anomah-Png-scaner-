@@ -221,32 +221,42 @@ private fun BookViewfinderOverlay(
     )
 
     Canvas(modifier = modifier) {
-        val frameWidth = size.width * 0.84f
-        val frameHeight = size.height * 0.56f
+        val frameWidth = size.width * 0.85f
         val left = (size.width - frameWidth) / 2f
-        val top = (size.height - frameHeight) / 2f - 18.dp.toPx()
         val right = left + frameWidth
-        val bottom = top + frameHeight
+        val top = size.height * 0.21f
+        val bottom = size.height * 0.72f
+        val frameHeight = (bottom - top).coerceAtLeast(120f)
 
-        // Subtle dark vignette outside the page frame
-        val scrim = Color.Black.copy(alpha = 0.34f)
+        // Balanced studio scrim outside the reading frame
+        val scrim = Color.Black.copy(alpha = 0.36f)
         drawRect(color = scrim, topLeft = Offset.Zero, size = Size(size.width, top))
         drawRect(color = scrim, topLeft = Offset(0f, bottom), size = Size(size.width, size.height - bottom))
         drawRect(color = scrim, topLeft = Offset(0f, top), size = Size(left, frameHeight))
         drawRect(color = scrim, topLeft = Offset(right, top), size = Size(size.width - right, frameHeight))
 
-        // Subtle inner guide outline
+        // Delicate inner framing hairline
         drawRoundRect(
-            color = Color.White.copy(alpha = 0.22f),
+            color = Color.White.copy(alpha = 0.18f),
             topLeft = Offset(left, top),
             size = Size(frameWidth, frameHeight),
-            cornerRadius = CornerRadius(18.dp.toPx()),
-            style = Stroke(width = 1.dp.toPx())
+            cornerRadius = CornerRadius(14.dp.toPx()),
+            style = Stroke(width = 0.75.dp.toPx())
         )
 
+        // Subtle center edge alignment ticks
+        val midX = (left + right) / 2f
+        val midY = (top + bottom) / 2f
+        val tickLen = 10.dp.toPx()
+        val tickColor = Color.White.copy(alpha = 0.32f)
+        drawLine(tickColor, Offset(midX - tickLen, top), Offset(midX + tickLen, top), 1.dp.toPx())
+        drawLine(tickColor, Offset(midX - tickLen, bottom), Offset(midX + tickLen, bottom), 1.dp.toPx())
+        drawLine(tickColor, Offset(left, midY - tickLen), Offset(left, midY + tickLen), 1.dp.toPx())
+        drawLine(tickColor, Offset(right, midY - tickLen), Offset(right, midY + tickLen), 1.dp.toPx())
+
         // Crisp amber-gold corner brackets
-        val bracketLen = 28.dp.toPx()
-        val strokeWidth = 3.5.dp.toPx()
+        val bracketLen = 24.dp.toPx()
+        val strokeWidth = 3.dp.toPx()
         val bracketColor = AmberGlow
 
         // Top-Left
@@ -275,7 +285,7 @@ private fun BookViewfinderOverlay(
                 ),
                 start = Offset(left + 8.dp.toPx(), beamY),
                 end = Offset(right - 8.dp.toPx(), beamY),
-                strokeWidth = 3.dp.toPx(),
+                strokeWidth = 2.5.dp.toPx(),
                 cap = StrokeCap.Round
             )
         }

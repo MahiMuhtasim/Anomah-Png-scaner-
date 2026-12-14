@@ -1,6 +1,6 @@
-# PageLens — 100% Offline Book Text Scanner
+# Anomah Lens (MA001) — Offline Book Text Scanner
 
-PageLens is an Android Jetpack Compose application that scans printed Bengali and English book pages **100% offline** using CameraX or the Android Photo Picker, preserves book-faithful line & paragraph formatting for instant copy-paste, and includes optional online AI tools for summarization and translation.
+Anomah Lens is an Android Jetpack Compose application that scans printed Bengali and English book pages **100% offline** using CameraX or the Android Photo Picker, preserves book-faithful line & paragraph formatting for instant copy-paste, and includes optional online AI tools for proofreading, summarization, and translation.
 
 ## Features
 - **100% Offline Book Scanning** (No internet or API keys required):

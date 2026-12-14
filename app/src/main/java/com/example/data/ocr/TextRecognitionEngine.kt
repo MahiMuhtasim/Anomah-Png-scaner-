@@ -148,9 +148,9 @@ class TextRecognitionEngine(private val context: Context) {
         if (FirebaseApp.getApps(context).isEmpty()) {
             throw IllegalStateException(
                 if (replyInBengali) {
-                    "অনলাইন সারাংশ ও অনুবাদের জন্য Firebase কনফিগারেশন প্রয়োজন। তবে অফলাইন স্ক্যানিং ও কপি-পেস্ট সম্পূর্ণ সচল আছে!"
+                    "অনলাইন এআই ফিচারের জন্য Firebase কনফিগারেশন প্রয়োজন। তবে অফলাইন স্ক্যানিং ও কপি-পেস্ট সম্পূর্ণ সচল আছে!"
                 } else {
-                    "Online Summarize & Translate require Firebase configuration in this build. Offline scanning and copy-paste remain fully functional!"
+                    "Online AI tools require Firebase configuration in this build. Offline scanning and copy-paste remain fully functional!"
                 }
             )
         }
@@ -187,6 +187,24 @@ class TextRecognitionEngine(private val context: Context) {
         } else {
             "নিচের ইংরেজি লেখাটি স্বাভাবিক ও প্রাঞ্জল বাংলায় অনুবাদ করো। শুধু অনুবাদটি লিখো:\n\n$text"
         }
+        val result = runWithFallback(primaryToolModel, fallbackToolModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(instruction).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                    emit(OcrStreamEvent.Streaming(buffer.toString()))
+                }
+            }
+            buffer.toString().trim()
+        }
+        emit(OcrStreamEvent.Success(result))
+    }
+
+    fun proofreadStream(text: String, replyInBengali: Boolean): Flow<OcrStreamEvent> = flow {
+        emit(OcrStreamEvent.Loading)
+        ensureFirebaseAvailable(replyInBengali)
+        val instruction = "The following text was extracted via offline OCR from a printed book page and may contain minor character/spelling mistakes or broken conjuncts. Fix ONLY obvious OCR spelling/character errors while preserving the exact original language (Bengali/English), meaning, line breaks, and paragraphs. Output ONLY the corrected text without commentary:\n\n$text"
         val result = runWithFallback(primaryToolModel, fallbackToolModel) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(instruction).collect { chunk ->

@@ -23,6 +23,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "PageLens"
+rootProject.name = "Anomah Lens"
 
 include(":app")

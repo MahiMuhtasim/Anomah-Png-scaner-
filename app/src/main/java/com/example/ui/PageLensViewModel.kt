@@ -37,6 +37,7 @@ enum class HistoryFilter {
 }
 
 enum class AiHelperAction {
+    PROOFREAD,
     SUMMARIZE,
     TRANSLATE
 }
@@ -51,6 +52,11 @@ sealed interface AiHelperState {
 
 sealed interface ScanUiState {
     data object Idle : ScanUiState
+    data class Cropping(
+        val bitmap: Bitmap,
+        val mode: OcrMode
+    ) : ScanUiState
+
     data class Extracting(
         val mode: OcrMode,
         val imagePath: String?
@@ -170,10 +176,9 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     fun processImageUri(uri: Uri) {
         viewModelScope.launch {
             val mode = userPrefs.value.preferredMode
-            _scanUiState.value = ScanUiState.Extracting(mode = mode, imagePath = null)
             try {
                 val bitmap = ImageUtils.loadScaledBitmapFromUri(getApplication(), uri)
-                processBitmapInternal(bitmap, mode)
+                _scanUiState.value = ScanUiState.Cropping(bitmap = bitmap, mode = mode)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -188,10 +193,21 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun processCapturedBitmap(bitmap: Bitmap) {
+        val mode = userPrefs.value.preferredMode
+        _scanUiState.value = ScanUiState.Cropping(bitmap = bitmap, mode = mode)
+    }
+
+    fun rotatePendingCropBitmap() {
+        val current = _scanUiState.value as? ScanUiState.Cropping ?: return
+        val rotated = ImageUtils.rotateBitmap(current.bitmap, 90f)
+        _scanUiState.value = current.copy(bitmap = rotated)
+    }
+
+    fun confirmCropAndScan(croppedBitmap: Bitmap) {
+        val mode = (_scanUiState.value as? ScanUiState.Cropping)?.mode ?: userPrefs.value.preferredMode
         viewModelScope.launch {
-            val mode = userPrefs.value.preferredMode
             _scanUiState.value = ScanUiState.Extracting(mode = mode, imagePath = null)
-            processBitmapInternal(bitmap, mode)
+            processBitmapInternal(croppedBitmap, mode)
         }
     }
 
@@ -298,6 +314,10 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 val flow = when (action) {
+                    AiHelperAction.PROOFREAD -> ocrEngine.proofreadStream(
+                        text = current.text,
+                        replyInBengali = isBn
+                    )
                     AiHelperAction.SUMMARIZE -> ocrEngine.summarizeStream(
                         text = current.text,
                         replyInBengali = isBn

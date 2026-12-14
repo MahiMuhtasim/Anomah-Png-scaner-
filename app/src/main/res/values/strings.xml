@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">PageLens</string>
+    <string name="app_name">Anomah Lens</string>
 
     <!-- Navigation & Tabs -->
     <string name="nav_scan_bn">স্ক্যান</string>
@@ -71,6 +71,20 @@
     <string name="summarize_en">Summarize (Online)</string>
     <string name="translate_bn">অনুবাদ (অনলাইন)</string>
     <string name="translate_en">Translate (Online)</string>
+    <string name="proofread_bn">শুদ্ধ করুন (অনলাইন)</string>
+    <string name="proofread_en">Fix Spelling (Online)</string>
+    <string name="apply_text_bn">এডিটরে বসান</string>
+    <string name="apply_text_en">Apply to Text</string>
+    <string name="crop_title_bn">পাতার অংশ ক্রপ ও সোজা করুন</string>
+    <string name="crop_title_en">Crop &amp; Align Book Page</string>
+    <string name="crop_hint_bn">কোণাগুলো টেনে শুধু পড়ার অংশটুকু রাখুন — ভুল অনেক কমে যাবে</string>
+    <string name="crop_hint_en">Drag corners around the text area for sharper offline accuracy</string>
+    <string name="scan_now_bn">স্ক্যান করুন</string>
+    <string name="scan_now_en">Scan Text</string>
+    <string name="rotate_cd_bn">৯০° ঘোরান</string>
+    <string name="rotate_cd_en">Rotate 90°</string>
+    <string name="reset_crop_bn">রিসেট</string>
+    <string name="reset_crop_en">Reset</string>
     <string name="ai_transforming_bn">অনলাইন AI কাজ করছে…</string>
     <string name="ai_transforming_en">Processing with Online AI…</string>
     <string name="scan_title_hint_bn">বই বা পৃষ্ঠার শিরোনাম (ঐচ্ছিক)</string>
