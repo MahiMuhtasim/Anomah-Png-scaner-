@@ -49,11 +49,20 @@ class OfflineTesseractOcr(private val context: Context) {
         }
     }
 
-    suspend fun recognize(bitmap: Bitmap, languageCode: String): String {
+    suspend fun recognize(
+        bitmap: Bitmap,
+        languageCode: String,
+        contrastStrength: Float = 0.5f,
+        autoDeskew: Boolean = true
+    ): String {
         ensureTrainedDataReady()
         val isBengaliMode = languageCode.contains("ben")
         return withContext(Dispatchers.Default) {
-            val preparedBitmap = BookLayoutFormatter.prepareBookPageForTesseract(bitmap)
+            val preparedBitmap = BookLayoutFormatter.prepareBookPageForTesseract(
+                source = bitmap,
+                contrastStrength = contrastStrength,
+                autoDeskew = autoDeskew
+            )
             val tess = TessBaseAPI()
             try {
                 val initialized = tess.init(dataRootDir.absolutePath, languageCode)

@@ -2,14 +2,12 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.material3.HorizontalDivider
-import com.example.ui.theme.InkNavyDeep
-import com.example.ui.theme.PaperIvory
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,21 +23,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +57,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -59,13 +66,23 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.OcrMode
+import com.example.data.ocr.BookLayoutFormatter
 import com.example.data.ocr.ImageUtils
 import com.example.ui.theme.AmberGlow
+import com.example.ui.theme.InkNavyDeep
+import com.example.ui.theme.PaperIvory
+import com.example.ui.theme.SageSoft
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 private enum class DragTarget {
     NONE,
@@ -82,7 +99,7 @@ fun CropAndAdjustScreen(
     ocrMode: OcrMode,
     isBengaliUi: Boolean,
     onRotateBitmap: () -> Unit,
-    onConfirmCrop: (Bitmap) -> Unit,
+    onConfirmCrop: (Bitmap, Float, Boolean) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -93,8 +110,56 @@ fun CropAndAdjustScreen(
     var rightNorm by remember(sourceBitmap) { mutableFloatStateOf(0.97f) }
     var bottomNorm by remember(sourceBitmap) { mutableFloatStateOf(0.97f) }
 
-    val imageBitmap = remember(sourceBitmap) { sourceBitmap.asImageBitmap() }
+    var showFilterPreview by remember { mutableStateOf(false) }
+    var autoDeskew by remember { mutableStateOf(true) }
+    var contrastStrength by remember { mutableFloatStateOf(0.5f) }
+
+    var filteredPreviewBitmap by remember(sourceBitmap) { mutableStateOf<ImageBitmap?>(null) }
+    var isRenderingPreview by remember { mutableStateOf(false) }
+
+    val baseImageBitmap = remember(sourceBitmap) { sourceBitmap.asImageBitmap() }
     val density = LocalDensity.current
+
+    LaunchedEffect(sourceBitmap, showFilterPreview, contrastStrength) {
+        if (!showFilterPreview) {
+            filteredPreviewBitmap = null
+            isRenderingPreview = false
+            return@LaunchedEffect
+        }
+        isRenderingPreview = true
+        // Slight debounce while dragging the contrast slider for smooth 60fps interaction
+        delay(60L)
+        val rendered = withContext(Dispatchers.Default) {
+            val maxSide = max(sourceBitmap.width, sourceBitmap.height)
+            val previewSource = if (maxSide > 1000) {
+                val scale = 1000f / maxSide.toFloat()
+                Bitmap.createScaledBitmap(
+                    sourceBitmap,
+                    (sourceBitmap.width * scale).roundToInt().coerceAtLeast(1),
+                    (sourceBitmap.height * scale).roundToInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                sourceBitmap
+            }
+            val adaptive = BookLayoutFormatter.enhanceBookPageAdaptive(
+                source = previewSource,
+                contrastStrength = contrastStrength
+            )
+            if (previewSource !== sourceBitmap && previewSource !== adaptive && !previewSource.isRecycled) {
+                previewSource.recycle()
+            }
+            adaptive.asImageBitmap()
+        }
+        filteredPreviewBitmap = rendered
+        isRenderingPreview = false
+    }
+
+    val displayedBitmap = if (showFilterPreview && filteredPreviewBitmap != null) {
+        filteredPreviewBitmap!!
+    } else {
+        baseImageBitmap
+    }
 
     Column(
         modifier = modifier
@@ -107,7 +172,7 @@ fun CropAndAdjustScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -164,19 +229,105 @@ fun CropAndAdjustScreen(
                 if (isBengaliUi) R.string.crop_hint_bn else R.string.crop_hint_en
             ),
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.78f),
+            color = Color.White.copy(alpha = 0.76f),
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp)
+                .padding(horizontal = 20.dp, vertical = 2.dp)
         )
+
+        // Smart Accuracy Controls Row (Filter Preview + Auto-Align)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                onClick = { showFilterPreview = !showFilterPreview },
+                shape = CircleShape,
+                color = if (showFilterPreview) PaperIvory else Color.White.copy(alpha = 0.10f),
+                border = BorderStroke(
+                    0.75.dp,
+                    if (showFilterPreview) PaperIvory else Color.White.copy(alpha = 0.20f)
+                ),
+                modifier = Modifier
+                    .height(36.dp)
+                    .testTag("crop_filter_preview_toggle")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isRenderingPreview) {
+                        CircularProgressIndicator(
+                            color = InkNavyDeep,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Contrast,
+                            contentDescription = null,
+                            tint = if (showFilterPreview) InkNavyDeep else Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            if (isBengaliUi) R.string.filter_preview_bn else R.string.filter_preview_en
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (showFilterPreview) FontWeight.Bold else FontWeight.Medium,
+                        color = if (showFilterPreview) InkNavyDeep else Color.White
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Surface(
+                onClick = { autoDeskew = !autoDeskew },
+                shape = CircleShape,
+                color = if (autoDeskew) SageSoft.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f),
+                border = BorderStroke(
+                    0.75.dp,
+                    if (autoDeskew) SageSoft.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.18f)
+                ),
+                modifier = Modifier
+                    .height(36.dp)
+                    .testTag("crop_auto_align_toggle")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Straighten,
+                        contentDescription = null,
+                        tint = if (autoDeskew) SageSoft else Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(
+                            if (isBengaliUi) R.string.auto_align_bn else R.string.auto_align_en
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (autoDeskew) SageSoft else Color.White.copy(alpha = 0.78f)
+                    )
+                }
+            }
+        }
 
         // Interactive Crop Viewport
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             val containerWidthPx = with(density) { maxWidth.toPx() }
@@ -197,7 +348,7 @@ fun CropAndAdjustScreen(
             )
 
             Image(
-                bitmap = imageBitmap,
+                bitmap = displayedBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
@@ -320,6 +471,48 @@ fun CropAndAdjustScreen(
             }
         }
 
+        // Expandable Live Contrast Slider when Filter Preview is Active
+        AnimatedVisibility(visible = showFilterPreview) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF141B23))
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isBengaliUi) R.string.contrast_label_bn else R.string.contrast_label_en
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.88f)
+                    )
+                    Text(
+                        text = "${(contrastStrength * 100).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AmberGlow
+                    )
+                }
+                Slider(
+                    value = contrastStrength,
+                    onValueChange = { contrastStrength = it },
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = PaperIvory,
+                        activeTrackColor = AmberGlow,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("crop_contrast_slider")
+                )
+            }
+        }
+
         // Bottom Controls: Rotate, Reset, Scan Now
         HorizontalDivider(
             thickness = 0.75.dp,
@@ -358,6 +551,7 @@ fun CropAndAdjustScreen(
                     topNorm = 0.02f
                     rightNorm = 0.98f
                     bottomNorm = 0.98f
+                    contrastStrength = 0.5f
                 },
                 colors = ButtonDefaults.filledTonalButtonColors(
                     containerColor = Color.White.copy(alpha = 0.12f),
@@ -390,7 +584,7 @@ fun CropAndAdjustScreen(
                         rightNorm = rightNorm,
                         bottomNorm = bottomNorm
                     )
-                    onConfirmCrop(cropped)
+                    onConfirmCrop(cropped, contrastStrength, autoDeskew)
                 },
                 shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(

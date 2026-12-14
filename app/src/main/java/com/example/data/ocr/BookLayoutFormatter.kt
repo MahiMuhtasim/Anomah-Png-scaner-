@@ -3,28 +3,48 @@ package com.example.data.ocr
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
 import com.google.mlkit.vision.text.Text
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 object BookLayoutFormatter {
 
     /**
      * Upscales small images for Tesseract LSTM x-height requirements, removes shadows & reverse-page
-     * bleed-through via gentle smoothing + offset-guarded Bradley-Roth adaptive thresholding,
-     * removes isolated 1px speckles, and pads a crisp white margin for edge-line accuracy.
+     * bleed-through via gentle smoothing + contrast-tunable Bradley-Roth adaptive thresholding,
+     * removes isolated 1px speckles, optionally auto-straightens tilted text lines, and pads a
+     * crisp white margin for edge-line accuracy.
      */
-    fun prepareBookPageForTesseract(source: Bitmap): Bitmap {
+    fun prepareBookPageForTesseract(
+        source: Bitmap,
+        contrastStrength: Float = 0.5f,
+        autoDeskew: Boolean = true
+    ): Bitmap {
         val scaled = upscaleForOcrIfSmall(source)
-        val thresholded = enhanceBookPageAdaptive(scaled)
+        val thresholded = enhanceBookPageAdaptive(scaled, contrastStrength = contrastStrength)
         if (scaled !== source && !scaled.isRecycled) {
             scaled.recycle()
         }
-        val padded = addWhiteMargin(thresholded, marginPx = 24)
-        if (thresholded !== source && thresholded !== padded && !thresholded.isRecycled) {
-            thresholded.recycle()
+        val straightened = if (autoDeskew) {
+            deskewBookPage(thresholded).also {
+                if (it !== thresholded && !thresholded.isRecycled) {
+                    thresholded.recycle()
+                }
+            }
+        } else {
+            thresholded
+        }
+        val padded = addWhiteMargin(straightened, marginPx = 24)
+        if (straightened !== source && straightened !== padded && !straightened.isRecycled) {
+            straightened.recycle()
         }
         return padded
     }
@@ -54,15 +74,164 @@ object BookLayoutFormatter {
     }
 
     /**
-     * Removes shadows, uneven desk lighting, paper grain, and reverse-page ink bleed-through
-     * from photographed book pages using gentle 3x3 smoothing, offset-guarded Bradley-Roth
-     * adaptive thresholding, and isolated speckle removal.
+     * Automatically straightens slightly tilted book page photos (within +/-7.5 degrees)
+     * by maximizing Horizontal Projection Profile row-count variance.
      */
-    fun enhanceBookPageAdaptive(source: Bitmap): Bitmap {
+    fun deskewBookPage(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 64 || h < 64) return source
+
+        val step = (max(w, h) / 320).coerceAtLeast(1)
+        val startX = (w * 0.08f).toInt()
+        val endX = (w * 0.92f).toInt()
+        val startY = (h * 0.08f).toInt()
+        val endY = (h * 0.92f).toInt()
+
+        val gridW = ((endX - startX) / step).coerceAtLeast(1)
+        val gridH = ((endY - startY) / step).coerceAtLeast(1)
+        val darkGrid = BooleanArray(gridW * gridH)
+        val rowPixels = IntArray(w)
+
+        var darkCount = 0
+        for (gy in 0 until gridH) {
+            val sy = (startY + gy * step).coerceIn(0, h - 1)
+            source.getPixels(rowPixels, 0, w, 0, sy, w, 1)
+            val gridRowOffset = gy * gridW
+            for (gx in 0 until gridW) {
+                val sx = (startX + gx * step).coerceIn(0, w - 1)
+                val c = rowPixels[sx]
+                val r = (c ushr 16) and 0xFF
+                val g = (c ushr 8) and 0xFF
+                val b = c and 0xFF
+                val lum = (299 * r + 587 * g + 114 * b) / 1000
+                if (lum < 145) {
+                    darkGrid[gridRowOffset + gx] = true
+                    darkCount++
+                }
+            }
+        }
+
+        if (darkCount < 80) return source
+
+        val angle = estimateSkewAngleFromGrid(darkGrid, gridW, gridH)
+        if (abs(angle) < 0.4f) return source
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+        val matrix = Matrix().apply {
+            postRotate(angle, w / 2f, h / 2f)
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(source, matrix, paint)
+        return out
+    }
+
+    /**
+     * Pure-Kotlin skew angle estimator using coarse-to-fine Horizontal Projection Profile variance.
+     * Positive return angle means rotating clockwise by that angle aligns text lines horizontally.
+     */
+    fun estimateSkewAngleFromGrid(darkGrid: BooleanArray, gridW: Int, gridH: Int): Float {
+        if (gridW < 16 || gridH < 16) return 0f
+
+        val cx = gridW / 2f
+        val cy = gridH / 2f
+        val maxProjectionH = gridH + gridW
+        val halfProj = maxProjectionH / 2
+        val rowCounts = IntArray(maxProjectionH)
+
+        fun scoreAngle(deg: Float): Double {
+            rowCounts.fill(0)
+            val rad = deg * PI / 180.0
+            val sinA = sin(rad).toFloat()
+            val cosA = cos(rad).toFloat()
+
+            for (y in 0 until gridH) {
+                val dy = y - cy
+                val rowOff = y * gridW
+                for (x in 0 until gridW) {
+                    if (darkGrid[rowOff + x]) {
+                        val dx = x - cx
+                        val yProj = (dx * sinA + dy * cosA + halfProj).roundToInt()
+                        if (yProj in 0 until maxProjectionH) {
+                            rowCounts[yProj]++
+                        }
+                    }
+                }
+            }
+
+            var sumSq = 0.0
+            for (c in rowCounts) {
+                if (c > 0) {
+                    val d = c.toDouble()
+                    sumSq += d * d
+                }
+            }
+            return sumSq
+        }
+
+        val zeroScore = scoreAngle(0f)
+        if (zeroScore <= 0.0) return 0f
+
+        var bestAngle = 0f
+        var bestScore = zeroScore
+
+        // Coarse search: -7 to +7 degrees in 1.0 deg steps
+        var a = -7.0f
+        while (a <= 7.01f) {
+            if (abs(a) > 0.05f) {
+                val s = scoreAngle(a)
+                if (s > bestScore) {
+                    bestScore = s
+                    bestAngle = a
+                }
+            }
+            a += 1.0f
+        }
+
+        // Fine search around best coarse angle: +/-0.75 deg in 0.25 deg steps
+        val fineStart = (bestAngle - 0.75f).coerceAtLeast(-7.5f)
+        val fineEnd = (bestAngle + 0.75f).coerceAtMost(7.5f)
+        var fa = fineStart
+        while (fa <= fineEnd + 0.01f) {
+            val s = scoreAngle(fa)
+            if (s > bestScore) {
+                bestScore = s
+                bestAngle = fa
+            }
+            fa += 0.25f
+        }
+
+        // Require meaningful projection sharpness improvement over unrotated 0 deg
+        return if (abs(bestAngle) >= 0.4f && bestScore > zeroScore * 1.035) {
+            bestAngle
+        } else {
+            0f
+        }
+    }
+
+    /**
+     * Removes shadows, uneven desk lighting, paper grain, and reverse-page ink bleed-through
+     * from photographed book pages using gentle 3x3 smoothing, contrast-adjustable Bradley-Roth
+     * adaptive thresholding, and isolated speckle removal.
+     *
+     * @param contrastStrength 0.0f = gentler (preserves faint print), 0.5f = balanced, 1.0f = aggressive shadow removal
+     */
+    fun enhanceBookPageAdaptive(
+        source: Bitmap,
+        contrastStrength: Float = 0.5f
+    ): Bitmap {
         val width = source.width
         val height = source.height
         val totalPixels = width * height
         if (width < 4 || height < 4) return source
+
+        val strength = contrastStrength.coerceIn(0f, 1f)
+        val highOffset = (8f + strength * 10f).roundToInt() // 8..18
+        val highPct = (93f - strength * 8f).roundToInt()    // 93%..85%
+        val lowOffset = (20f + strength * 18f).roundToInt() // 20..38
+        val lowPct = (80f - strength * 12f).roundToInt()    // 80%..68%
 
         val pixels = IntArray(totalPixels)
         val working = if (source.config == Bitmap.Config.ARGB_8888) {
@@ -134,9 +303,8 @@ object BookLayoutFormatter {
                 val localMean = (sum / count).toInt()
                 val valLum = smooth[rowOffset + x]
 
-                // Offset guard prevents faint reverse-side bleed-through or paper grain from turning black
-                val highThresh = min(localMean - 12, (localMean * 90) / 100)
-                val lowThresh = min(localMean - 28, (localMean * 75) / 100)
+                val highThresh = min(localMean - highOffset, (localMean * highPct) / 100)
+                val lowThresh = min(localMean - lowOffset, (localMean * lowPct) / 100)
 
                 val finalGray = when {
                     valLum <= lowThresh -> 0
@@ -294,7 +462,6 @@ object BookLayoutFormatter {
     private val NOISE_ONLY_LINE_REGEX = Regex("^[\\s.,:;\"'`~|\\-_=+•·*\\\\/]{1,10}$")
     private val MULTI_SPACE_REGEX = Regex(" {2,}")
 
-    // Stray speck quotes & spurious punctuation around Bengali letters
     private val LEADING_SPECK_QUOTE_REGEX = Regex("(^|\\s)['`]+(?=[\u0980-\u09FF])")
     private val TRAILING_SPECK_QUOTE_REGEX = Regex("([\u0980-\u09FF\u0964?!,])['`]+(?=\\s|$)")
     private val INLINE_SPECK_DOT_COLON_BN_REGEX = Regex("([\u0980-\u09FF]{2,})[.:]+\\s*([\u0980-\u09FF])")
@@ -305,7 +472,7 @@ object BookLayoutFormatter {
 
     /**
      * Cleans common OCR artifacts, detached Bengali vowel signs, stray speck punctuation,
-     * ghost number bursts, and shadow noise lines while preserving genuine book line breaks.
+     * ghost number bursts, and non-word Bengali misspellings while preserving genuine book line breaks.
      */
     fun postProcessOfflineText(raw: String, isBengaliMode: Boolean): String {
         val cleanedLines = raw
@@ -316,35 +483,28 @@ object BookLayoutFormatter {
                 if (current.isEmpty()) return@mapNotNull ""
                 if (NOISE_ONLY_LINE_REGEX.matches(current)) return@mapNotNull null
 
-                // Collapse accidental multi-spaces inside a line (keep single space)
                 current = MULTI_SPACE_REGEX.replace(current, " ")
 
                 if (isBengaliMode || current.any { it in '\u0980'..'\u09FF' }) {
-                    // Re-attach separated Bengali dependent vowel signs / virama / anusvara
                     current = DETACHED_BENGALI_SIGNS_REGEX.replace(current, "$1")
-                    // Replace stray ASCII pipe after Bengali letters with Bengali Dari (।)
                     current = BENGALI_PIPE_END_REGEX.replace(current, "$1\u0964")
-                    // Clean isolated Latin 'l' or 'I' or '|' flanked by Bengali + space at sentence end
                     current = current.replace(Regex("([\u0980-\u09FF])\\s+[|lI](\\s|$)"), "$1\u0964$2")
-                    // Remove speck apostrophes glued before/after Bengali words (e.g. 'ছিল, তাহার')
+                    current = NUMBER_COLON_NOISE_REGEX.replace(current, " ")
+                    current = REPEATED_PUNCT_BURST_REGEX.replace(current, " ")
                     current = LEADING_SPECK_QUOTE_REGEX.replace(current, "$1")
                     current = TRAILING_SPECK_QUOTE_REGEX.replace(current, "$1")
-                    // Fix stray speck dots/colons injected between Bengali words (e.g. তাহার.মাথায়)
                     current = INLINE_SPECK_DOT_COLON_BN_REGEX.replace(current, "$1 $2")
-                    // Remove punctuation bursts like .:.. or :;
-                    current = REPEATED_PUNCT_BURST_REGEX.replace(current, " ")
-                    // Remove ghost timestamp-like digit bursts on Bengali lines (e.g. ১১:০৫: or 1:১০)
-                    current = NUMBER_COLON_NOISE_REGEX.replace(current, " ")
-                    // Clean punctuation spacing and stray marks after Dari / ? / !
                     current = TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX.replace(current, "$1")
                     current = BENGALI_SPACE_BEFORE_PUNCT_REGEX.replace(current, "$1")
                     current = TRAILING_COLON_SEMI_BN_LINE_REGEX.replace(current, "$1")
-                    // Fix Bengali Dari followed immediately by next word with missing space
+                    if (isBengaliMode) {
+                        current = current.replace(Regex("([\u0980-\u09FF]{2,})\\.$"), "$1")
+                    }
                     current = current.replace(Regex("\u0964([\u0980-\u09FFa-zA-Z0-9])"), "\u0964 $1")
+                    current = BengaliOfflineDictionary.correctLine(current)
                     current = MULTI_SPACE_REGEX.replace(current, " ").trim()
                     if (NOISE_ONLY_LINE_REGEX.matches(current)) return@mapNotNull null
                 } else {
-                    // Clean common English spacing before punctuation
                     current = current.replace(Regex("\\s+([.,?!;:])"), "$1")
                 }
 

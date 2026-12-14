@@ -115,29 +115,51 @@ class TextRecognitionEngine(private val context: Context) {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
-    suspend fun recognizeOffline(bitmap: Bitmap, mode: OcrMode): String {
+    suspend fun recognizeOffline(
+        bitmap: Bitmap,
+        mode: OcrMode,
+        contrastStrength: Float = 0.5f,
+        autoDeskew: Boolean = true
+    ): String {
         return when (mode) {
-            OcrMode.OFFLINE_ENGLISH -> recognizeEnglishFormatted(bitmap)
-            OcrMode.OFFLINE_BENGALI -> tesseractOcr.recognize(bitmap, "ben")
-            OcrMode.OFFLINE_BENGALI_MIXED -> tesseractOcr.recognize(bitmap, "ben+eng")
+            OcrMode.OFFLINE_ENGLISH -> recognizeEnglishFormatted(bitmap, autoDeskew)
+            OcrMode.OFFLINE_BENGALI -> tesseractOcr.recognize(
+                bitmap = bitmap,
+                languageCode = "ben",
+                contrastStrength = contrastStrength,
+                autoDeskew = autoDeskew
+            )
+            OcrMode.OFFLINE_BENGALI_MIXED -> tesseractOcr.recognize(
+                bitmap = bitmap,
+                languageCode = "ben+eng",
+                contrastStrength = contrastStrength,
+                autoDeskew = autoDeskew
+            )
         }
     }
 
-    private suspend fun recognizeEnglishFormatted(bitmap: Bitmap): String {
-        val inputImage = InputImage.fromBitmap(bitmap, 0)
-        return suspendCancellableCoroutine { continuation ->
-            offlineLatinRecognizer.process(inputImage)
-                .addOnSuccessListener { visionText ->
-                    val formatted = BookLayoutFormatter.formatMlKitBookLayout(visionText)
-                    if (continuation.isActive) {
-                        continuation.resume(formatted)
+    private suspend fun recognizeEnglishFormatted(bitmap: Bitmap, autoDeskew: Boolean): String {
+        val working = if (autoDeskew) BookLayoutFormatter.deskewBookPage(bitmap) else bitmap
+        val inputImage = InputImage.fromBitmap(working, 0)
+        return try {
+            suspendCancellableCoroutine { continuation ->
+                offlineLatinRecognizer.process(inputImage)
+                    .addOnSuccessListener { visionText ->
+                        val formatted = BookLayoutFormatter.formatMlKitBookLayout(visionText)
+                        if (continuation.isActive) {
+                            continuation.resume(formatted)
+                        }
                     }
-                }
-                .addOnFailureListener { exception ->
-                    if (continuation.isActive) {
-                        continuation.resumeWithException(exception)
+                    .addOnFailureListener { exception ->
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(exception)
+                        }
                     }
-                }
+            }
+        } finally {
+            if (working !== bitmap && !working.isRecycled) {
+                working.recycle()
+            }
         }
     }
 

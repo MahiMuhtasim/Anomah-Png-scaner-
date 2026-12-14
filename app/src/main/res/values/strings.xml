@@ -85,6 +85,12 @@
     <string name="rotate_cd_en">Rotate 90°</string>
     <string name="reset_crop_bn">রিসেট</string>
     <string name="reset_crop_en">Reset</string>
+    <string name="filter_preview_bn">ফিল্টার প্রিভিউ</string>
+    <string name="filter_preview_en">Filter Preview</string>
+    <string name="auto_align_bn">অটো-সোজা</string>
+    <string name="auto_align_en">Auto-Align</string>
+    <string name="contrast_label_bn">কনট্রাস্ট</string>
+    <string name="contrast_label_en">Contrast</string>
     <string name="ai_transforming_bn">অনলাইন AI কাজ করছে…</string>
     <string name="ai_transforming_en">Processing with Online AI…</string>
     <string name="scan_title_hint_bn">বই বা পৃষ্ঠার শিরোনাম (ঐচ্ছিক)</string>

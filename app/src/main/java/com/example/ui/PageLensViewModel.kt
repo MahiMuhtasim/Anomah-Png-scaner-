@@ -203,21 +203,35 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
         _scanUiState.value = current.copy(bitmap = rotated)
     }
 
-    fun confirmCropAndScan(croppedBitmap: Bitmap) {
+    fun confirmCropAndScan(
+        croppedBitmap: Bitmap,
+        contrastStrength: Float = 0.5f,
+        autoDeskew: Boolean = true
+    ) {
         val mode = (_scanUiState.value as? ScanUiState.Cropping)?.mode ?: userPrefs.value.preferredMode
         viewModelScope.launch {
             _scanUiState.value = ScanUiState.Extracting(mode = mode, imagePath = null)
-            processBitmapInternal(croppedBitmap, mode)
+            processBitmapInternal(croppedBitmap, mode, contrastStrength, autoDeskew)
         }
     }
 
-    private suspend fun processBitmapInternal(bitmap: Bitmap, mode: OcrMode) {
+    private suspend fun processBitmapInternal(
+        bitmap: Bitmap,
+        mode: OcrMode,
+        contrastStrength: Float,
+        autoDeskew: Boolean
+    ) {
         var savedPath: String? = null
         try {
             savedPath = ImageUtils.saveBitmapLocally(getApplication(), bitmap)
             _scanUiState.value = ScanUiState.Extracting(mode = mode, imagePath = savedPath)
 
-            val extracted = ocrEngine.recognizeOffline(bitmap, mode)
+            val extracted = ocrEngine.recognizeOffline(
+                bitmap = bitmap,
+                mode = mode,
+                contrastStrength = contrastStrength,
+                autoDeskew = autoDeskew
+            )
             handleExtractedResult(
                 extractedText = extracted,
                 mode = mode,
