@@ -3,6 +3,9 @@ package com.example
 import com.example.data.ocr.BengaliOfflineDictionary
 import com.example.data.ocr.BookLayoutFormatter
 import com.example.data.ocr.OcrLineBox
+import com.example.data.ocr.OfflineTesseractOcr
+import com.example.data.ocr.OfflineTesseractOcr.RawOcrLine
+import com.example.data.ocr.OfflineTesseractOcr.RawOcrWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -263,6 +266,123 @@ class BookLayoutFormatterTest {
         assertTrue("Should join wrapped answer lines:\n$formattedQa", formattedQa.contains("ধবলরোগীর নিকটে আসিলেন\u0964"))
         assertTrue("Should separate Q and A blocks:\n$formattedQa", formattedQa.contains("আসিলেন?\n\nউত্তর:"))
         assertTrue("Should separate next question:\n$formattedQa", formattedQa.contains("আসিলেন\u0964\n\nপ্রশ্ন:"))
+    }
+
+    @Test
+    fun filtersScienceTextbookHallucinationsAndRepairsScienceSpellings() {
+        val raw = """
+            ’ তাহলে(নি এঁ দ্রবণ ও < হয় না ড্
+            এসিটিক আ্যাসিড ও পানি দিয়ে দ্রবীভত হয় এবং ২৫০সেলসিয়াস তাপমাত্রায় দ্রবীয়তা বাড়ে।
+            ১০০ গ্রাম —_ |
+            ২১১ ৪ গ্রাম চিনি। 2° ¢ =
+            প্রয়োজনীয় গণনা 2 + 3 = 5 ঠিক আছে।
+        """.trimIndent()
+
+        val cleaned = BookLayoutFormatter.postProcessOfflineText(raw, isBengaliMode = true)
+
+        assertTrue("Expected glued paren fixed:\n$cleaned", cleaned.contains("তাহলেনি"))
+        assertTrue("Expected standalone এঁ -> ঐ:\n$cleaned", cleaned.contains("ঐ দ্রবণ"))
+        assertTrue("Expected আ্যাসিড -> অ্যাসিড:\n$cleaned", cleaned.contains("অ্যাসিড"))
+        assertTrue("Expected দ্রবীভত -> দ্রবীভূত:\n$cleaned", cleaned.contains("দ্রবীভূত"))
+        assertTrue("Expected দ্রবীয়তা -> দ্রবণীয়তা:\n$cleaned", cleaned.contains("দ্রবণীয়তা"))
+        assertTrue("Expected jammed degree fixed:\n$cleaned", cleaned.contains("২৫° সেলসিয়াস"))
+        assertTrue("Real math equation should remain intact:\n$cleaned", cleaned.contains("2 + 3 = 5"))
+
+        assertFalse("Stray < should be stripped:\n$cleaned", cleaned.contains("<"))
+        assertFalse("Stray halant fragment ড্ should be stripped:\n$cleaned", cleaned.contains("ড্"))
+        assertFalse("Stray border —_ | should be stripped:\n$cleaned", cleaned.contains("—_"))
+        assertFalse("Stray ¢ should be stripped:\n$cleaned", cleaned.contains("¢"))
+    }
+
+    @Test
+    fun suppressesDiagramTailsAndMixedLatinHallucinationsWhileKeepingScienceTerms() {
+        fun word(t: String, conf: Float, left: Int, right: Int) =
+            RawOcrWord(text = t, conf = conf, left = left, top = 100, right = right, bottom = 130)
+
+        val rawLines = listOf(
+            // Line with right-side diagram garbage after wide horizontal jump ("= ore Ty ১.")
+            RawOcrLine(
+                words = listOf(
+                    word("লবণ", 92f, 80, 140),
+                    word("যোগ", 91f, 150, 210),
+                    word("করলে", 90f, 220, 300),
+                    word("=", 55f, 520, 540),
+                    word("ore", 64f, 550, 600),
+                    word("Ty", 60f, 610, 645),
+                    word("১.", 72f, 655, 680)
+                ),
+                lineConf = 78f,
+                left = 80, top = 100, right = 680, bottom = 130
+            ),
+            // Line with mid-sentence low-conf English hallucination "SEALS" and real Bengali
+            RawOcrLine(
+                words = listOf(
+                    word("উপরের", 90f, 80, 160),
+                    word("লবণ", 91f, 170, 225),
+                    word("SEALS", 69f, 235, 320),
+                    word("হওয়ার", 89f, 330, 410),
+                    word("দ্রবণ", 92f, 420, 490)
+                ),
+                lineConf = 82f,
+                left = 80, top = 140, right = 490, bottom = 170
+            ),
+            // Isolated diagram label line ("KE")
+            RawOcrLine(
+                words = listOf(word("KE", 74f, 700, 740)),
+                lineConf = 74f,
+                left = 700, top = 185, right = 740, bottom = 215
+            ),
+            // Line with legitimate science unit NaCl + pH + English phrase "Isaac Newton"
+            RawOcrLine(
+                words = listOf(
+                    word("এতে", 90f, 80, 130),
+                    word("NaCl", 82f, 140, 210),
+                    word("এবং", 91f, 220, 275),
+                    word("pH", 80f, 285, 325),
+                    word("নিয়ে", 90f, 335, 390),
+                    word("Isaac", 92f, 400, 470),
+                    word("Newton", 93f, 480, 570),
+                    word("লিখেছেন।", 91f, 580, 690)
+                ),
+                lineConf = 89f,
+                left = 80, top = 230, right = 690, bottom = 260
+            ),
+            // Sub-question label with mixed English term
+            RawOcrLine(
+                words = listOf(
+                    word("ক.", 70f, 80, 110),
+                    word("বিশুদ্ধ", 90f, 120, 200),
+                    word("পানি", 91f, 210, 265),
+                    word("(Oxygen)", 84f, 275, 370),
+                    word("থাকে।", 90f, 380, 450)
+                ),
+                lineConf = 85f,
+                left = 80, top = 280, right = 450, bottom = 310
+            )
+        )
+
+        val filtered = OfflineTesseractOcr.filterExtractedLines(
+            rawLines = rawLines,
+            isBengaliMode = true,
+            twoColumnMode = false
+        )
+        val formatted = BookLayoutFormatter.formatStructuredBookLines(
+            lines = filtered,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+
+        assertTrue("Clean Bengali prose should remain:\n$formatted", formatted.contains("লবণ যোগ করলে"))
+        assertTrue("Legitimate science token NaCl should remain:\n$formatted", formatted.contains("NaCl"))
+        assertTrue("Legitimate science token pH should remain:\n$formatted", formatted.contains("pH"))
+        assertTrue("Confident real English phrase should remain:\n$formatted", formatted.contains("Isaac Newton"))
+        assertTrue("MCQ label ক. and (Oxygen) should remain:\n$formatted", formatted.contains("ক. বিশুদ্ধ পানি (Oxygen)"))
+
+        assertFalse("Diagram tail '= ore Ty ১.' should be stripped:\n$formatted", formatted.contains("ore"))
+        assertFalse("Stray trailing numeral '১.' next to garbage should be stripped:\n$formatted", formatted.contains("১."))
+        assertFalse("Mid-line hallucination 'SEALS' should be stripped:\n$formatted", formatted.contains("SEALS"))
+        assertFalse("Isolated diagram label 'KE' should be stripped:\n$formatted", formatted.contains("KE"))
     }
 }
 

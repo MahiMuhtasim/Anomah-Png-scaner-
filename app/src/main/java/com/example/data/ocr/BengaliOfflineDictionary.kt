@@ -25,6 +25,17 @@ object BengaliOfflineDictionary {
     // Stray leading virama or dependent vowel signs stranded at start of word
     private val LEADING_ORPHAN_VIRAMA_REGEX = Regex("(^|\\s)\u09CD+(?=[\u0980-\u09FF])")
 
+    // Invalid আ + ্য (e.g. আ্যাসিড -> অ্যাসিড, আ্যালকোহল -> অ্যালকোহল)
+    private val INVALID_AA_YAPHALA_REGEX = Regex("\u0986\u09CD\u09AF")
+
+    // Standalone "এঁ" misread from "ঐ" (e.g. "এঁ দ্রবণ" -> "ঐ দ্রবণ") without touching "এঁকে"/"এঁটো"
+    private val STANDALONE_EN_TO_OI_REGEX = Regex("(?<![\u0980-\u09FF])\u098F\u0981(?![\u0980-\u09FF])")
+
+    // Degree symbol misread as '০' and glued directly to temperature unit (e.g. "২৫০সেলসিয়াস" -> "২৫° সেলসিয়াস")
+    private val JAMMED_DEGREE_TEMP_REGEX = Regex(
+        "([0-9\u09E6-\u09EF]{1,3})\u09E6(সেলসিয়াস|সেলসিয়াস|ফারেনহাইট|কেলভিন)"
+    )
+
     // Word boundary safe token scanner (keeps surrounding punctuation intact)
     private val BENGALI_WORD_REGEX = Regex("[\u0980-\u09FF]+")
 
@@ -101,6 +112,28 @@ object BengaliOfflineDictionary {
         "পবত" to "পর্বত",
         "বিদ্যলয়" to "বিদ্যালয়",
 
+        // Science textbook broken terms (ত্র->এ, lost ূ/ণ/ক/র্)
+        "দ্রবীভত" to "দ্রবীভূত",
+        "দ্রবীয়তা" to "দ্রবণীয়তা",
+        "দ্রবীয়তা" to "দ্রবণীয়তা",
+        "অসম্পৃত" to "অসম্পৃক্ত",
+        "সম্পৃত" to "সম্পৃক্ত",
+        "পদাথ" to "পদার্থ",
+        "পদাথের" to "পদার্থের",
+        "কায" to "কার্য",
+        "সূএ" to "সূত্র",
+        "মাএা" to "মাত্রা",
+        "তাপমাএা" to "তাপমাত্রা",
+        "তাপমাএায়" to "তাপমাত্রায়",
+        "তাপমাএায়" to "তাপমাত্রায়",
+        "পাএ" to "পাত্র",
+        "পাএে" to "পাত্রে",
+        "ক্ষেএ" to "ক্ষেত্র",
+        "ক্ষেএে" to "ক্ষেত্রে",
+        "রাসায়নীক" to "রাসায়নিক",
+        "রাসায়নীক" to "রাসায়নিক",
+        "বৈজ্ঞানীক" to "বৈজ্ঞানিক",
+
         // Common accidentally fused two-word pairs from tight book kerning
         "দেখিতেপায়" to "দেখিতে পায়",
         "তাহারটাক" to "তাহার টাক"
@@ -130,6 +163,9 @@ object BengaliOfflineDictionary {
         text = DUPLICATE_VOWEL_SIGN_REGEX.replace(text, "$1")
         text = LEADING_ORPHAN_VIRAMA_REGEX.replace(text, "$1")
         text = LEADING_LEFT_VOWEL_REGEX.replace(text, "$1$3$2")
+        text = INVALID_AA_YAPHALA_REGEX.replace(text, "\u0985\u09CD\u09AF")
+        text = STANDALONE_EN_TO_OI_REGEX.replace(text, "\u0990")
+        text = JAMMED_DEGREE_TEMP_REGEX.replace(text, "$1° $2")
 
         return BENGALI_WORD_REGEX.replace(text) { match ->
             val word = match.value

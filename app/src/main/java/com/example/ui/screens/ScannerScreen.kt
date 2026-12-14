@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashOff
@@ -42,6 +43,8 @@ import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,7 +58,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,10 +88,12 @@ import com.example.data.local.ScanRecord
 import com.example.ui.ScanUiState
 import com.example.ui.components.CameraScannerView
 import com.example.ui.components.rememberCameraCaptureController
+import com.example.ui.theme.AmberGlow
 import com.example.ui.theme.FrauncesFontFamily
 import com.example.ui.theme.InkNavyDeep
 import com.example.ui.theme.PaperIvory
 import com.example.ui.theme.SageSoft
+import kotlinx.coroutines.delay
 import java.io.File
 
 @Composable
@@ -114,6 +121,8 @@ fun ScannerScreen(
         )
     }
     var torchEnabled by remember { mutableStateOf(false) }
+    var isCameraPaused by remember { mutableStateOf(false) }
+    var interactionNonce by remember { mutableIntStateOf(0) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -131,15 +140,44 @@ fun ScannerScreen(
 
     val cameraController = rememberCameraCaptureController()
     val isExtracting = scanUiState is ScanUiState.Extracting
+    val isIdle = scanUiState is ScanUiState.Idle
+    val isCameraActive = hasCameraPermission && !isCameraPaused && isIdle
+
+    // Standard Battery Saver: automatically pause live camera sensor after 45s of inactivity
+    LaunchedEffect(isCameraActive, interactionNonce) {
+        if (isCameraActive) {
+            delay(45_000L)
+            torchEnabled = false
+            isCameraPaused = true
+        }
+    }
+
+    LaunchedEffect(isCameraActive) {
+        if (!isCameraActive && torchEnabled) {
+            torchEnabled = false
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (hasCameraPermission) {
-            CameraScannerView(
-                controller = cameraController,
-                torchEnabled = torchEnabled,
-                isScanning = isExtracting,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (isCameraActive) {
+                CameraScannerView(
+                    controller = cameraController,
+                    torchEnabled = torchEnabled,
+                    isScanning = isExtracting,
+                    onPreviewInteraction = { interactionNonce++ },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                CameraStandbyContent(
+                    isBengaliUi = isBengaliUi,
+                    onWakeCamera = {
+                        isCameraPaused = false
+                        interactionNonce++
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             CameraPermissionFallbackContent(
                 isBengaliUi = isBengaliUi,
@@ -183,67 +221,135 @@ fun ScannerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0x990D151B),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                        modifier = Modifier.size(48.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = { torchEnabled = !torchEnabled },
-                            colors = IconButtonDefaults.iconButtonColors(
-                                contentColor = if (torchEnabled) MaterialTheme.colorScheme.secondary else Color.White
+                        // Camera Standby / Battery Saver Toggle
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isCameraPaused) AmberGlow.copy(alpha = 0.22f) else Color(0x990D151B),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isCameraPaused) AmberGlow.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f)
                             ),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("torch_button")
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(
-                                imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                                contentDescription = stringResource(
-                                    if (isBengaliUi) R.string.flash_cd_bn else R.string.flash_cd_en
+                            IconButton(
+                                onClick = {
+                                    if (isCameraPaused) {
+                                        isCameraPaused = false
+                                        interactionNonce++
+                                    } else {
+                                        torchEnabled = false
+                                        isCameraPaused = true
+                                    }
+                                },
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    contentColor = if (isCameraPaused) AmberGlow else SageSoft
                                 ),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    // Minimal Editorial Brand Pill with Offline Indicator & Version
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0x990D151B),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
                                 modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(SageSoft)
-                            )
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = FrauncesFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.2.sp
+                                    .fillMaxSize()
+                                    .testTag("camera_power_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (isCameraPaused) Icons.Rounded.VideocamOff else Icons.Rounded.Videocam,
+                                    contentDescription = stringResource(
+                                        if (isCameraPaused) {
+                                            if (isBengaliUi) R.string.camera_wake_cd_bn else R.string.camera_wake_cd_en
+                                        } else {
+                                            if (isBengaliUi) R.string.camera_pause_cd_bn else R.string.camera_pause_cd_en
+                                        }
+                                    ),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        // Flash Torch Toggle
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0x990D151B),
+                            border = BorderStroke(
+                                1.dp,
+                                Color.White.copy(alpha = if (isCameraPaused) 0.08f else 0.16f)
+                            ),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            IconButton(
+                                enabled = !isCameraPaused,
+                                onClick = {
+                                    torchEnabled = !torchEnabled
+                                    interactionNonce++
+                                },
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    contentColor = if (torchEnabled) MaterialTheme.colorScheme.secondary else Color.White,
+                                    disabledContentColor = Color.White.copy(alpha = 0.35f)
                                 ),
-                                color = Color.White
-                            )
-                            Text(
-                                text = BuildConfig.VERSION_NAME,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.62f)
-                            )
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("torch_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                                    contentDescription = stringResource(
+                                        if (isBengaliUi) R.string.flash_cd_bn else R.string.flash_cd_en
+                                    ),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Minimal Editorial Brand Pill with Live/Standby Indicator
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0x990D151B),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isCameraPaused) AmberGlow else SageSoft)
+                                )
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontFamily = FrauncesFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.2.sp
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = BuildConfig.VERSION_NAME,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.62f),
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
 
                     Surface(
-                        onClick = onToggleLanguage,
+                        onClick = {
+                            interactionNonce++
+                            onToggleLanguage()
+                        },
                         shape = CircleShape,
                         color = Color(0x990D151B),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
@@ -253,7 +359,7 @@ fun ScannerScreen(
                             .testTag("language_toggle_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -275,7 +381,10 @@ fun ScannerScreen(
                 OcrModePillSelector(
                     isBengaliUi = isBengaliUi,
                     ocrMode = ocrMode,
-                    onSelectMode = onSelectMode,
+                    onSelectMode = { mode ->
+                        interactionNonce++
+                        onSelectMode(mode)
+                    },
                     darkOverlay = true
                 )
 
@@ -308,16 +417,22 @@ fun ScannerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = stringResource(
-                        when (ocrMode) {
-                            OcrMode.OFFLINE_BENGALI_MIXED ->
-                                if (isBengaliUi) R.string.mode_bn_en_hint_bn else R.string.mode_bn_en_hint_en
-                            OcrMode.OFFLINE_BENGALI ->
-                                if (isBengaliUi) R.string.mode_bn_only_hint_bn else R.string.mode_bn_only_hint_en
-                            OcrMode.OFFLINE_ENGLISH ->
-                                if (isBengaliUi) R.string.mode_en_only_hint_bn else R.string.mode_en_only_hint_en
-                        }
-                    ),
+                    text = if (isCameraPaused) {
+                        stringResource(
+                            if (isBengaliUi) R.string.camera_standby_auto_hint_bn else R.string.camera_standby_auto_hint_en
+                        )
+                    } else {
+                        stringResource(
+                            when (ocrMode) {
+                                OcrMode.OFFLINE_BENGALI_MIXED ->
+                                    if (isBengaliUi) R.string.mode_bn_en_hint_bn else R.string.mode_bn_en_hint_en
+                                OcrMode.OFFLINE_BENGALI ->
+                                    if (isBengaliUi) R.string.mode_bn_only_hint_bn else R.string.mode_bn_only_hint_en
+                                OcrMode.OFFLINE_ENGLISH ->
+                                    if (isBengaliUi) R.string.mode_en_only_hint_bn else R.string.mode_en_only_hint_en
+                            }
+                        )
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White.copy(alpha = 0.84f),
                     textAlign = TextAlign.Center,
@@ -339,6 +454,7 @@ fun ScannerScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
                             .clickable(enabled = !isExtracting) {
+                                interactionNonce++
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
@@ -373,23 +489,36 @@ fun ScannerScreen(
                         )
                     }
 
-                    // Tactile Dual-Ring Optical Shutter Button
+                    // Tactile Dual-Ring Optical Shutter Button (wakes camera if paused)
                     Box(
                         modifier = Modifier
                             .size(78.dp)
                             .clip(CircleShape)
-                            .border(2.5.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+                            .border(
+                                2.5.dp,
+                                if (isCameraPaused) AmberGlow.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.92f),
+                                CircleShape
+                            )
                             .padding(6.dp)
                             .clip(CircleShape)
                             .background(
-                                if (isExtracting) PaperIvory.copy(alpha = 0.65f)
-                                else PaperIvory
+                                when {
+                                    isExtracting -> PaperIvory.copy(alpha = 0.65f)
+                                    isCameraPaused -> AmberGlow.copy(alpha = 0.90f)
+                                    else -> PaperIvory
+                                }
                             )
                             .clickable(enabled = !isExtracting) {
-                                cameraController.capturePhoto(
-                                    onBitmapCaptured = onCapturedBitmap,
-                                    onError = onShowMessage
-                                )
+                                if (isCameraPaused) {
+                                    isCameraPaused = false
+                                    interactionNonce++
+                                } else {
+                                    interactionNonce++
+                                    cameraController.capturePhoto(
+                                        onBitmapCaptured = onCapturedBitmap,
+                                        onError = onShowMessage
+                                    )
+                                }
                             }
                             .testTag("capture_button"),
                         contentAlignment = Alignment.Center
@@ -402,9 +531,13 @@ fun ScannerScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Rounded.CameraAlt,
+                                imageVector = if (isCameraPaused) Icons.Rounded.Videocam else Icons.Rounded.CameraAlt,
                                 contentDescription = stringResource(
-                                    if (isBengaliUi) R.string.capture_cd_bn else R.string.capture_cd_en
+                                    if (isCameraPaused) {
+                                        if (isBengaliUi) R.string.camera_wake_cd_bn else R.string.camera_wake_cd_en
+                                    } else {
+                                        if (isBengaliUi) R.string.capture_cd_bn else R.string.capture_cd_en
+                                    }
                                 ),
                                 tint = InkNavyDeep,
                                 modifier = Modifier.size(28.dp)
@@ -894,3 +1027,100 @@ private fun AppendPageBanner(
         }
     }
 }
+
+@Composable
+private fun CameraStandbyContent(
+    isBengaliUi: Boolean,
+    onWakeCamera: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF0A1015),
+                        InkNavyDeep,
+                        Color(0xFF0A1015)
+                    )
+                )
+            )
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = Color(0xCC111A22),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 380.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(AmberGlow.copy(alpha = 0.16f))
+                        .border(1.dp, AmberGlow.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BatterySaver,
+                        contentDescription = null,
+                        tint = AmberGlow,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Text(
+                    text = stringResource(
+                        if (isBengaliUi) R.string.camera_standby_title_bn else R.string.camera_standby_title_en
+                    ),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = stringResource(
+                        if (isBengaliUi) R.string.camera_standby_desc_bn else R.string.camera_standby_desc_en
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.78f),
+                    textAlign = TextAlign.Center
+                )
+
+                Button(
+                    onClick = onWakeCamera,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AmberGlow,
+                        contentColor = InkNavyDeep
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("wake_camera_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(
+                            if (isBengaliUi) R.string.camera_wake_cd_bn else R.string.camera_wake_cd_en
+                        ),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+            }
+        }
+    }
+}
+

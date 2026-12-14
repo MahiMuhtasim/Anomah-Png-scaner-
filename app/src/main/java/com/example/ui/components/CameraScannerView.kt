@@ -107,6 +107,7 @@ fun CameraScannerView(
     controller: CameraCaptureController,
     torchEnabled: Boolean,
     isScanning: Boolean,
+    onPreviewInteraction: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -142,6 +143,7 @@ fun CameraScannerView(
                 }
                 val imageCapture = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setFlashMode(ImageCapture.FLASH_MODE_OFF)
                     .build()
 
                 val selector = if (cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
@@ -164,6 +166,7 @@ fun CameraScannerView(
 
                 previewView.setOnTouchListener { view, event ->
                     if (event.action == MotionEvent.ACTION_UP) {
+                        onPreviewInteraction()
                         val factory = previewView.meteringPointFactory
                         val point = factory.createPoint(event.x, event.y)
                         val action = FocusMeteringAction.Builder(point)
@@ -182,6 +185,7 @@ fun CameraScannerView(
         cameraProviderFuture.addListener(listener, mainExecutor)
 
         onDispose {
+            controller.setTorch(false)
             runCatching {
                 val provider = cameraProviderFuture.get()
                 provider.unbindAll()
@@ -198,28 +202,20 @@ fun CameraScannerView(
             modifier = Modifier.fillMaxSize()
         )
         BookViewfinderOverlay(
-            isScanning = isScanning,
             modifier = Modifier.fillMaxSize()
         )
+        if (isScanning) {
+            ActiveScanBeamOverlay(
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
 @Composable
 private fun BookViewfinderOverlay(
-    isScanning: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "scan_beam")
-    val beamProgress by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "beam_y"
-    )
-
     Canvas(modifier = modifier) {
         val frameWidth = size.width * 0.85f
         val left = (size.width - frameWidth) / 2f
@@ -274,20 +270,42 @@ private fun BookViewfinderOverlay(
         // Bottom-Right
         drawLine(bracketColor, Offset(right - bracketLen, bottom), Offset(right, bottom), strokeWidth, StrokeCap.Round)
         drawLine(bracketColor, Offset(right, bottom), Offset(right, bottom - bracketLen), strokeWidth, StrokeCap.Round)
+    }
+}
 
-        if (isScanning) {
-            val beamY = top + 12.dp.toPx() + (frameHeight - 24.dp.toPx()) * beamProgress
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(Color.Transparent, AmberGlow, Color.Transparent),
-                    startX = left,
-                    endX = right
-                ),
-                start = Offset(left + 8.dp.toPx(), beamY),
-                end = Offset(right - 8.dp.toPx(), beamY),
-                strokeWidth = 2.5.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-        }
+@Composable
+private fun ActiveScanBeamOverlay(
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "scan_beam")
+    val beamProgress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "beam_y"
+    )
+
+    Canvas(modifier = modifier) {
+        val frameWidth = size.width * 0.85f
+        val left = (size.width - frameWidth) / 2f
+        val right = left + frameWidth
+        val top = size.height * 0.21f
+        val bottom = size.height * 0.72f
+        val frameHeight = (bottom - top).coerceAtLeast(120f)
+        val beamY = top + 12.dp.toPx() + (frameHeight - 24.dp.toPx()) * beamProgress
+        drawLine(
+            brush = Brush.horizontalGradient(
+                colors = listOf(Color.Transparent, AmberGlow, Color.Transparent),
+                startX = left,
+                endX = right
+            ),
+            start = Offset(left + 8.dp.toPx(), beamY),
+            end = Offset(right - 8.dp.toPx(), beamY),
+            strokeWidth = 2.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
     }
 }

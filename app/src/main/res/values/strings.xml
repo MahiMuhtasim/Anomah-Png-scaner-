@@ -39,6 +39,16 @@
     <string name="allow_camera_en">Enable Camera</string>
     <string name="pick_photo_bn">গ্যালারি থেকে ছবি নিন</string>
     <string name="pick_photo_en">Pick Photo from Gallery</string>
+    <string name="camera_pause_cd_bn">ক্যামেরা বন্ধ করুন (ব্যাটারি সেভার)</string>
+    <string name="camera_pause_cd_en">Pause camera to save battery</string>
+    <string name="camera_wake_cd_bn">ক্যামেরা চালু করুন</string>
+    <string name="camera_wake_cd_en">Wake camera</string>
+    <string name="camera_standby_title_bn">ক্যামেরা স্ট্যান্ডবাই (ব্যাটারি সেভার)</string>
+    <string name="camera_standby_title_en">Camera Paused • Battery Saver</string>
+    <string name="camera_standby_desc_bn">ব্যাটারি বাঁচাতে ক্যামেরা বন্ধ রাখা হয়েছে। ছবি তুলতে নিচের বাটনে ট্যাপ করুন অথবা গ্যালারি থেকে ছবি নিন।</string>
+    <string name="camera_standby_desc_en">Camera is paused to save battery. Tap below to wake it up or pick a photo from your gallery.</string>
+    <string name="camera_standby_auto_hint_bn">৪৫ সেকেন্ড কাজ না করলে ক্যামেরা নিজেই বন্ধ হয়</string>
+    <string name="camera_standby_auto_hint_en">Auto-pauses after 45s idle to save battery</string>
 
     <!-- Processing & Errors -->
     <string name="extracting_bn_en_bn">অফলাইনে বাংলা ও ইংরেজি লেখা পড়া হচ্ছে…</string>

@@ -325,32 +325,71 @@ object BookLayoutFormatter {
                     valLum >= highThresh -> 255
                     else -> {
                         val span = (highThresh - lowThresh).coerceAtLeast(1)
-                        (((valLum - lowThresh) * 255) / span).coerceIn(0, 255)
+                        val mapped = (((valLum - lowThresh) * 255) / span).coerceIn(0, 255)
+                        // Snap light paper grain & tinted box shading cleanly to pure white
+                        if (mapped >= 196) 255 else mapped
                     }
                 }
                 grayOut[rowOffset + x] = finalGray
             }
         }
 
-        // 5. Despeckle pass: remove isolated 1px/2px dark specks surrounded by white paper
+        // 5a. Despeckle pass 1: remove isolated 1px dark specks surrounded by white paper
+        val stage1 = IntArray(totalPixels)
+        System.arraycopy(grayOut, 0, stage1, 0, totalPixels)
+        for (y in 1 until height - 1) {
+            val rowOffset = y * width
+            for (x in 1 until width - 1) {
+                val idx = rowOffset + x
+                if (grayOut[idx] < 185) {
+                    var darkNeighbors = 0
+                    if (grayOut[idx - width - 1] < 185) darkNeighbors++
+                    if (grayOut[idx - width] < 185) darkNeighbors++
+                    if (grayOut[idx - width + 1] < 185) darkNeighbors++
+                    if (grayOut[idx - 1] < 185) darkNeighbors++
+                    if (grayOut[idx + 1] < 185) darkNeighbors++
+                    if (grayOut[idx + width - 1] < 185) darkNeighbors++
+                    if (grayOut[idx + width] < 185) darkNeighbors++
+                    if (grayOut[idx + width + 1] < 185) darkNeighbors++
+                    if (darkNeighbors <= 1) {
+                        stage1[idx] = 255
+                    }
+                }
+            }
+        }
+
+        // 5b. Despeckle pass 2: remove isolated 2-3px bleed-through/halftone specks with empty 5x5 perimeter
         val outPixels = IntArray(totalPixels)
         for (y in 0 until height) {
             val rowOffset = y * width
             for (x in 0 until width) {
                 val idx = rowOffset + x
-                var g = grayOut[idx]
-                if (g < 140 && x in 1 until (width - 1) && y in 1 until (height - 1)) {
-                    var darkNeighbors = 0
-                    if (grayOut[idx - width - 1] < 180) darkNeighbors++
-                    if (grayOut[idx - width] < 180) darkNeighbors++
-                    if (grayOut[idx - width + 1] < 180) darkNeighbors++
-                    if (grayOut[idx - 1] < 180) darkNeighbors++
-                    if (grayOut[idx + 1] < 180) darkNeighbors++
-                    if (grayOut[idx + width - 1] < 180) darkNeighbors++
-                    if (grayOut[idx + width] < 180) darkNeighbors++
-                    if (grayOut[idx + width + 1] < 180) darkNeighbors++
-                    if (darkNeighbors <= 1) {
-                        g = 255
+                var g = stage1[idx]
+                if (g < 170 && x in 2 until (width - 2) && y in 2 until (height - 2)) {
+                    var dark3x3 = 0
+                    for (dy in -1..1) {
+                        val rOff = (y + dy) * width
+                        for (dx in -1..1) {
+                            if (dx == 0 && dy == 0) continue
+                            if (stage1[rOff + x + dx] < 165) dark3x3++
+                        }
+                    }
+                    if (dark3x3 <= 2) {
+                        var ringDark = 0
+                        for (dx in -2..2) {
+                            if (stage1[(y - 2) * width + x + dx] < 165) ringDark++
+                            if (stage1[(y + 2) * width + x + dx] < 165) ringDark++
+                        }
+                        if (ringDark == 0) {
+                            for (dy in -1..1) {
+                                val rOff = (y + dy) * width
+                                if (stage1[rOff + x - 2] < 165) ringDark++
+                                if (stage1[rOff + x + 2] < 165) ringDark++
+                            }
+                        }
+                        if (ringDark == 0) {
+                            g = 255
+                        }
                     }
                 }
                 outPixels[idx] = (0xFF shl 24) or (g shl 16) or (g shl 8) or g
@@ -516,10 +555,21 @@ object BookLayoutFormatter {
     private val DETACHED_BENGALI_SIGNS_REGEX = Regex("\\s+([\u0981-\u0983\u09BC\u09BE-\u09CD\u09D7]+)")
     private val BENGALI_PIPE_END_REGEX = Regex("([\u0980-\u09FF])\\s*\\|+")
     private val BENGALI_SPACE_BEFORE_PUNCT_REGEX = Regex("\\s+([\u0964,?!;:])")
-    private val NOISE_ONLY_LINE_REGEX = Regex("^[\\s.,:;\"'`~|\\-_=+•·*\\\\/]{1,10}$")
+    private val NOISE_ONLY_LINE_REGEX = Regex("^[\\s.,:;\"'`‘’“”~|\\-_=+—–•·*\\\\/<>©®¢™°]{1,12}$")
+    private val DEGREE_FRAGMENT_ONLY_LINE_REGEX = Regex("^[0-9\u09E6-\u09EF]{1,2}°$")
     private val MULTI_SPACE_REGEX = Regex(" {2,}")
 
-    private val LEADING_SPECK_QUOTE_REGEX = Regex("(^|\\s)['`]+(?=[\u0980-\u09FF])")
+    private val CORRUPT_OCR_SYMBOLS_REGEX = Regex("[©®™¢¤§¶†‡_]+")
+    private val BORDER_LINE_PIPE_NOISE_REGEX = Regex("(?:^|\\s)[—–-]*_+[\\s|]*|(?:^|\\s)\\|+(?=\\s|$)|\\s+[—–-]+$")
+    private val DANGLING_MATH_SYMBOL_BN_REGEX = Regex(
+        "(?:(?<![0-9\u09E6-\u09EFA-Za-z)]\\s?)[=<>]+|[=<>]+(?!\\s?[0-9\u09E6-\u09EFA-Za-z(]))"
+    )
+    private val TRAILING_ORPHAN_DEGREE_REGEX = Regex("(?<=[\u0964?!.]\\s)[0-9]{1,2}°$")
+    private val STRAY_LEADING_LINE_PUNCT_REGEX = Regex("^[:;,=<>’‘'`~|\\\\/]+\\s*")
+    private val GLUED_OPEN_PAREN_BN_REGEX = Regex("([\u0980-\u09FF])\\(([\u0980-\u09FF])")
+    private val STANDALONE_HALANT_FRAGMENT_REGEX = Regex("(^|\\s)[\u0995-\u09B9\u09DC-\u09DF]\u09CD(?=\\s|$)")
+
+    private val LEADING_SPECK_QUOTE_REGEX = Regex("(^|\\s)['`’]+(?=[\u0980-\u09FF])")
     private val TRAILING_SPECK_QUOTE_REGEX = Regex("([\u0980-\u09FF\u0964?!,])['`]+(?=\\s|$)")
     private val INLINE_SPECK_DOT_BN_REGEX = Regex("([\u0980-\u09FF]{2,})\\.+\\s*(?=[\u0980-\u09FF])")
     private val INLINE_SPECK_TIGHT_COLON_BN_REGEX = Regex("([\u0980-\u09FF]{2,}):(?=[\u0980-\u09FF])")
@@ -531,7 +581,8 @@ object BookLayoutFormatter {
 
     /**
      * Cleans common OCR artifacts, detached Bengali vowel signs, stray speck punctuation,
-     * ghost number bursts, and non-word Bengali misspellings while preserving genuine book line breaks.
+     * corrupt symbols, halant fragments, ghost number bursts, and non-word Bengali misspellings
+     * while preserving genuine book line breaks.
      */
     fun postProcessOfflineText(raw: String, isBengaliMode: Boolean): String {
         val cleanedLines = raw
@@ -548,8 +599,13 @@ object BookLayoutFormatter {
                     current = DETACHED_BENGALI_SIGNS_REGEX.replace(current, "$1")
                     current = BENGALI_PIPE_END_REGEX.replace(current, "$1\u0964")
                     current = current.replace(Regex("([\u0980-\u09FF])\\s+[|lI](\\s|$)"), "$1\u0964$2")
+                    current = CORRUPT_OCR_SYMBOLS_REGEX.replace(current, " ")
+                    current = BORDER_LINE_PIPE_NOISE_REGEX.replace(current, " ")
+                    current = DANGLING_MATH_SYMBOL_BN_REGEX.replace(current, " ")
                     current = NUMBER_COLON_NOISE_REGEX.replace(current, " ")
                     current = REPEATED_PUNCT_BURST_REGEX.replace(current, " ")
+                    current = GLUED_OPEN_PAREN_BN_REGEX.replace(current, "$1$2")
+                    current = STANDALONE_HALANT_FRAGMENT_REGEX.replace(current, "$1")
                     current = LEADING_SPECK_QUOTE_REGEX.replace(current, "$1")
                     current = TRAILING_SPECK_QUOTE_REGEX.replace(current, "$1")
                     current = INLINE_SPECK_DOT_BN_REGEX.replace(current, "$1 ")
@@ -564,7 +620,11 @@ object BookLayoutFormatter {
                     current = current.replace(Regex("\u0964([\u0980-\u09FFa-zA-Z0-9])"), "\u0964 $1")
                     current = BengaliOfflineDictionary.correctLine(current)
                     current = MULTI_SPACE_REGEX.replace(current, " ").trim()
-                    if (NOISE_ONLY_LINE_REGEX.matches(current)) return@mapNotNull null
+                    current = TRAILING_ORPHAN_DEGREE_REGEX.replace(current, "").trim()
+                    current = STRAY_LEADING_LINE_PUNCT_REGEX.replace(current, "").trim()
+                    if (NOISE_ONLY_LINE_REGEX.matches(current) || DEGREE_FRAGMENT_ONLY_LINE_REGEX.matches(current)) {
+                        return@mapNotNull null
+                    }
                 } else {
                     current = current.replace(Regex("\\s+([.,?!;:])"), "$1")
                 }
