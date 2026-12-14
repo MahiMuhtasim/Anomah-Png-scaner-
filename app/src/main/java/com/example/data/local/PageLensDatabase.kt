@@ -16,6 +16,9 @@ interface ScanDao {
     @Query("SELECT * FROM scan_records ORDER BY createdAt DESC")
     fun observeAllScans(): Flow<List<ScanRecord>>
 
+    @Query("SELECT * FROM scan_records WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ScanRecord?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertScan(record: ScanRecord): Long
 
@@ -47,6 +50,8 @@ abstract class PageLensDatabase : RoomDatabase() {
 
 class ScanRepository(private val scanDao: ScanDao) {
     val allScans: Flow<List<ScanRecord>> = scanDao.observeAllScans()
+
+    suspend fun getScanById(id: Long): ScanRecord? = scanDao.getById(id)
 
     suspend fun saveScan(record: ScanRecord): Long = scanDao.insertScan(record)
 

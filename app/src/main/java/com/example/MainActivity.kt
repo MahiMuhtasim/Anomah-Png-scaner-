@@ -78,6 +78,7 @@ fun PageLensApp(viewModel: PageLensViewModel = viewModel()) {
     val latestScan by viewModel.latestScan.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
+    val appendTarget by viewModel.appendTarget.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -98,6 +99,8 @@ fun PageLensApp(viewModel: PageLensViewModel = viewModel()) {
             sourceBitmap = activeCrop.bitmap,
             ocrMode = activeCrop.mode,
             isBengaliUi = isBengali,
+            initialUnwrapParagraphs = userPrefs.unwrapParagraphs,
+            initialTwoColumnMode = userPrefs.twoColumnMode,
             onRotateBitmap = viewModel::rotatePendingCropBitmap,
             onConfirmCrop = viewModel::confirmCropAndScan,
             onCancel = viewModel::closeScanResult
@@ -110,8 +113,18 @@ fun PageLensApp(viewModel: PageLensViewModel = viewModel()) {
             ScanResultScreen(
                 result = activeResult,
                 isBengaliUi = isBengali,
+                readerColorTheme = userPrefs.readerColorTheme,
+                readerFontStyle = userPrefs.readerFontStyle,
                 onTitleChange = viewModel::updateResultTitle,
                 onTextChange = viewModel::updateResultText,
+                onSelectReaderColorTheme = viewModel::setReaderColorTheme,
+                onSelectReaderFontStyle = viewModel::setReaderFontStyle,
+                onAddPageCamera = {
+                    viewModel.startAddPageFromCamera(activeResult.recordId, activeResult.title)
+                },
+                onAddPageGalleryUri = { uri ->
+                    viewModel.addPageFromUri(activeResult.recordId, activeResult.title, uri)
+                },
                 onRunAiHelper = viewModel::runAiHelper,
                 onClearAiHelper = viewModel::clearAiHelper,
                 onDelete = viewModel::deleteScan,
@@ -288,6 +301,8 @@ fun PageLensApp(viewModel: PageLensViewModel = viewModel()) {
                                 ocrMode = userPrefs.preferredMode,
                                 scanUiState = scanUiState,
                                 latestScan = latestScan,
+                                appendTargetTitle = appendTarget?.second,
+                                onCancelAppendMode = viewModel::cancelAddPageMode,
                                 onSelectMode = viewModel::setOcrMode,
                                 onToggleLanguage = viewModel::toggleUiLanguage,
                                 onCapturedBitmap = viewModel::processCapturedBitmap,

@@ -119,33 +119,53 @@ class TextRecognitionEngine(private val context: Context) {
         bitmap: Bitmap,
         mode: OcrMode,
         contrastStrength: Float = 0.5f,
-        autoDeskew: Boolean = true
+        autoDeskew: Boolean = true,
+        unwrapParagraphs: Boolean = true,
+        twoColumnMode: Boolean = false
     ): String {
         return when (mode) {
-            OcrMode.OFFLINE_ENGLISH -> recognizeEnglishFormatted(bitmap, autoDeskew)
+            OcrMode.OFFLINE_ENGLISH -> recognizeEnglishFormatted(
+                bitmap = bitmap,
+                autoDeskew = autoDeskew,
+                unwrapParagraphs = unwrapParagraphs,
+                twoColumnMode = twoColumnMode
+            )
             OcrMode.OFFLINE_BENGALI -> tesseractOcr.recognize(
                 bitmap = bitmap,
                 languageCode = "ben",
                 contrastStrength = contrastStrength,
-                autoDeskew = autoDeskew
+                autoDeskew = autoDeskew,
+                unwrapParagraphs = unwrapParagraphs,
+                twoColumnMode = twoColumnMode
             )
             OcrMode.OFFLINE_BENGALI_MIXED -> tesseractOcr.recognize(
                 bitmap = bitmap,
                 languageCode = "ben+eng",
                 contrastStrength = contrastStrength,
-                autoDeskew = autoDeskew
+                autoDeskew = autoDeskew,
+                unwrapParagraphs = unwrapParagraphs,
+                twoColumnMode = twoColumnMode
             )
         }
     }
 
-    private suspend fun recognizeEnglishFormatted(bitmap: Bitmap, autoDeskew: Boolean): String {
+    private suspend fun recognizeEnglishFormatted(
+        bitmap: Bitmap,
+        autoDeskew: Boolean,
+        unwrapParagraphs: Boolean,
+        twoColumnMode: Boolean
+    ): String {
         val working = if (autoDeskew) BookLayoutFormatter.deskewBookPage(bitmap) else bitmap
         val inputImage = InputImage.fromBitmap(working, 0)
         return try {
             suspendCancellableCoroutine { continuation ->
                 offlineLatinRecognizer.process(inputImage)
                     .addOnSuccessListener { visionText ->
-                        val formatted = BookLayoutFormatter.formatMlKitBookLayout(visionText)
+                        val formatted = BookLayoutFormatter.formatMlKitBookLayout(
+                            visionText = visionText,
+                            unwrapParagraphs = unwrapParagraphs,
+                            twoColumnMode = twoColumnMode
+                        )
                         if (continuation.isActive) {
                             continuation.resume(formatted)
                         }

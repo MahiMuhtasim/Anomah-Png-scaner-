@@ -36,8 +36,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -93,6 +95,8 @@ fun ScannerScreen(
     ocrMode: OcrMode,
     scanUiState: ScanUiState,
     latestScan: ScanRecord?,
+    appendTargetTitle: String? = null,
+    onCancelAppendMode: () -> Unit = {},
     onSelectMode: (OcrMode) -> Unit,
     onToggleLanguage: () -> Unit,
     onCapturedBitmap: (Bitmap) -> Unit,
@@ -140,6 +144,8 @@ fun ScannerScreen(
             CameraPermissionFallbackContent(
                 isBengaliUi = isBengaliUi,
                 ocrMode = ocrMode,
+                appendTargetTitle = appendTargetTitle,
+                onCancelAppendMode = onCancelAppendMode,
                 onSelectMode = onSelectMode,
                 onToggleLanguage = onToggleLanguage,
                 onRequestCamera = {
@@ -272,6 +278,16 @@ fun ScannerScreen(
                     onSelectMode = onSelectMode,
                     darkOverlay = true
                 )
+
+                if (appendTargetTitle != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    AppendPageBanner(
+                        targetTitle = appendTargetTitle,
+                        isBengaliUi = isBengaliUi,
+                        darkOverlay = true,
+                        onCancel = onCancelAppendMode
+                    )
+                }
             }
 
             // Bottom Precision Shutter Dock
@@ -665,6 +681,8 @@ private fun ModeChipItem(
 private fun CameraPermissionFallbackContent(
     isBengaliUi: Boolean,
     ocrMode: OcrMode,
+    appendTargetTitle: String?,
+    onCancelAppendMode: () -> Unit,
     onSelectMode: (OcrMode) -> Unit,
     onToggleLanguage: () -> Unit,
     onRequestCamera: () -> Unit,
@@ -723,6 +741,16 @@ private fun CameraPermissionFallbackContent(
             onSelectMode = onSelectMode,
             darkOverlay = false
         )
+
+        if (appendTargetTitle != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            AppendPageBanner(
+                targetTitle = appendTargetTitle,
+                isBengaliUi = isBengaliUi,
+                darkOverlay = false,
+                onCancel = onCancelAppendMode
+            )
+        }
 
         Spacer(modifier = Modifier.height(20.dp))
 
@@ -809,6 +837,60 @@ private fun CameraPermissionFallbackContent(
                 ),
                 style = MaterialTheme.typography.titleSmall
             )
+        }
+    }
+}
+
+@Composable
+private fun AppendPageBanner(
+    targetTitle: String,
+    isBengaliUi: Boolean,
+    darkOverlay: Boolean,
+    onCancel: () -> Unit
+) {
+    val bgColor = if (darkOverlay) Color(0xCC241C0F) else MaterialTheme.colorScheme.secondaryContainer
+    val borderColor = if (darkOverlay) Color(0x99F59E0B) else MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+    val contentColor = if (darkOverlay) PaperIvory else MaterialTheme.colorScheme.onSecondaryContainer
+
+    Surface(
+        shape = CircleShape,
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.NoteAdd,
+                contentDescription = null,
+                tint = if (darkOverlay) Color(0xFFFBBF24) else MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "${stringResource(if (isBengaliUi) R.string.adding_page_banner_bn else R.string.adding_page_banner_en)} $targetTitle",
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 220.dp)
+            )
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("cancel_append_mode_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(
+                        if (isBengaliUi) R.string.close_cd_bn else R.string.close_cd_en
+                    ),
+                    tint = contentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

@@ -4,11 +4,16 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.speech.tts.TextToSpeech
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +32,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,7 +43,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material.icons.rounded.TextFields
@@ -48,7 +55,6 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,12 +90,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.export.ExportUtils
 import com.example.data.local.OcrMode
+import com.example.data.preferences.ReaderColorTheme
+import com.example.data.preferences.ReaderFontStyle
 import com.example.ui.AiHelperAction
 import com.example.ui.AiHelperState
 import com.example.ui.ScanUiState
+import com.example.ui.components.AddPageSourceDialog
+import com.example.ui.components.OfflineExportDialog
+import com.example.ui.components.ProofImageViewerCard
+import com.example.ui.components.ReaderAppearancePanel
+import com.example.ui.components.buildEditorialOutputAnnotatedString
+import com.example.ui.components.readerFontFamily
+import com.example.ui.components.rememberReaderPalette
 import com.example.ui.theme.FrauncesFontFamily
 import com.example.ui.theme.NotoBengaliFontFamily
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 
@@ -101,8 +119,14 @@ fun copyTextToClipboard(context: Context, label: String, text: String) {
 fun ScanResultScreen(
     result: ScanUiState.Result,
     isBengaliUi: Boolean,
+    readerColorTheme: ReaderColorTheme,
+    readerFontStyle: ReaderFontStyle,
     onTitleChange: (String) -> Unit,
     onTextChange: (String) -> Unit,
+    onSelectReaderColorTheme: (ReaderColorTheme) -> Unit,
+    onSelectReaderFontStyle: (ReaderFontStyle) -> Unit,
+    onAddPageCamera: () -> Unit,
+    onAddPageGalleryUri: (Uri) -> Unit,
     onRunAiHelper: (AiHelperAction) -> Unit,
     onClearAiHelper: () -> Unit,
     onDelete: (Long) -> Unit,
@@ -114,10 +138,73 @@ fun ScanResultScreen(
 
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
     var isEditing by remember { mutableStateOf(false) }
+    var showProofImage by remember { mutableStateOf(false) }
+    var showAppearancePanel by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var showAddPageDialog by remember { mutableStateOf(false) }
+
     var fontSizeSp by remember { mutableFloatStateOf(17f) }
     var isSpeaking by remember { mutableStateOf(false) }
     var ttsReady by remember { mutableStateOf(false) }
+
+    val activePalette = rememberReaderPalette(readerColorTheme)
+    val activeFontFamily = readerFontFamily(readerFontStyle)
+
+    val savedSuccessMsg = stringResource(
+        if (isBengaliUi) R.string.export_saved_bn else R.string.export_saved_en
+    )
+    val copiedMsg = stringResource(
+        if (isBengaliUi) R.string.copied_toast_bn else R.string.copied_toast_en
+    )
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    ExportUtils.writePdfToUri(
+                        context = context,
+                        uri = uri,
+                        title = result.title,
+                        text = result.text,
+                        fontStyle = readerFontStyle
+                    )
+                }.onSuccess {
+                    onShowMessage(savedSuccessMsg)
+                }.onFailure { err ->
+                    onShowMessage(err.localizedMessage ?: "PDF export failed.")
+                }
+            }
+        }
+    }
+
+    val saveTxtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    ExportUtils.writeTxtToUri(context, uri, result.text)
+                }.onSuccess {
+                    onShowMessage(savedSuccessMsg)
+                }.onFailure { err ->
+                    onShowMessage(err.localizedMessage ?: "TXT export failed.")
+                }
+            }
+        }
+    }
+
+    val addPageGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onAddPageGalleryUri(uri)
+        }
+    }
 
     val tts = remember {
         var engine: TextToSpeech? = null
@@ -134,12 +221,74 @@ fun ScanResultScreen(
         }
     }
 
-    val copiedMsg = stringResource(
-        if (isBengaliUi) R.string.copied_toast_bn else R.string.copied_toast_en
-    )
-
     val wordCount = remember(result.text) {
         result.text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    }
+
+    val hasProofImage = remember(result.imagePath) {
+        result.imagePath?.let { File(it).exists() } == true
+    }
+
+    val styledReadText = remember(
+        result.text,
+        fontSizeSp,
+        activePalette.accentColor,
+        activePalette.mutedInkColor
+    ) {
+        buildEditorialOutputAnnotatedString(
+            text = result.text,
+            baseFontSizeSp = fontSizeSp,
+            accentColor = activePalette.accentColor,
+            mutedColor = activePalette.mutedInkColor
+        )
+    }
+
+    if (showExportDialog) {
+        OfflineExportDialog(
+            isBengaliUi = isBengaliUi,
+            onDismiss = { showExportDialog = false },
+            onSavePdf = {
+                savePdfLauncher.launch(ExportUtils.sanitizeFileName(result.title, "pdf"))
+            },
+            onSharePdf = {
+                scope.launch {
+                    runCatching {
+                        ExportUtils.sharePdfFile(
+                            context = context,
+                            title = result.title,
+                            text = result.text,
+                            fontStyle = readerFontStyle
+                        )
+                    }.onFailure { err ->
+                        onShowMessage(err.localizedMessage ?: "Unable to share PDF.")
+                    }
+                }
+            },
+            onSaveTxt = {
+                saveTxtLauncher.launch(ExportUtils.sanitizeFileName(result.title, "txt"))
+            },
+            onShareTxt = {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    putExtra(Intent.EXTRA_TEXT, result.text)
+                    putExtra(Intent.EXTRA_TITLE, result.title)
+                    type = "text/plain"
+                }
+                context.startActivity(Intent.createChooser(sendIntent, result.title))
+            }
+        )
+    }
+
+    if (showAddPageDialog) {
+        AddPageSourceDialog(
+            isBengaliUi = isBengaliUi,
+            onDismiss = { showAddPageDialog = false },
+            onUseCamera = onAddPageCamera,
+            onUseGallery = {
+                addPageGalleryLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            }
+        )
     }
 
     Column(
@@ -252,7 +401,7 @@ fun ScanResultScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Subtle Title & Thumbnail Strip
+            // Title & Thumbnail Strip
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -271,6 +420,7 @@ fun ScanResultScreen(
                     val imgFile = result.imagePath?.let { File(it) }
                     if (imgFile != null && imgFile.exists()) {
                         Surface(
+                            onClick = { showProofImage = !showProofImage },
                             shape = MaterialTheme.shapes.small,
                             border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
@@ -294,7 +444,7 @@ fun ScanResultScreen(
                             )
                         },
                         textStyle = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = NotoBengaliFontFamily
+                            fontFamily = activeFontFamily
                         ),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -310,12 +460,13 @@ fun ScanResultScreen(
                 }
             }
 
-            // Reader Mode & Typography Scale Bar
+            // Reader Mode, Proof Image, Accessibility Color & Typography Controls
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 680.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .widthIn(max = 680.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -345,6 +496,91 @@ fun ScanResultScreen(
                     }
                 }
 
+                if (hasProofImage) {
+                    Surface(
+                        onClick = { showProofImage = !showProofImage },
+                        shape = CircleShape,
+                        color = if (showProofImage) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            0.75.dp,
+                            if (showProofImage) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .testTag("proof_view_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = null,
+                                tint = if (showProofImage) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (isBengaliUi) R.string.proof_view_bn else R.string.proof_view_en
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (showProofImage) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                // Colorblind-Friendly Palette & Standard Font Style Toggle
+                Surface(
+                    onClick = { showAppearancePanel = !showAppearancePanel },
+                    shape = CircleShape,
+                    color = if (showAppearancePanel) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        0.75.dp,
+                        if (showAppearancePanel) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .testTag("reader_appearance_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(15.dp)
+                                .clip(CircleShape)
+                                .background(activePalette.paperColor)
+                                .border(1.5.dp, activePalette.inkColor, CircleShape)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = null,
+                            tint = if (showAppearancePanel) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                if (isBengaliUi) R.string.reader_color_bn else R.string.reader_color_en
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (showAppearancePanel) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                // Typography Size Adjuster
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -372,12 +608,34 @@ fun ScanResultScreen(
                 }
             }
 
-            // Main Book Text Paper Sheet (Selectable or Editable)
+            // Expandable Reader Colorblind-Safe Theme & Typeface Panel
+            AnimatedVisibility(visible = showAppearancePanel) {
+                ReaderAppearancePanel(
+                    selectedTheme = readerColorTheme,
+                    selectedFontStyle = readerFontStyle,
+                    isBengaliUi = isBengaliUi,
+                    onSelectTheme = onSelectReaderColorTheme,
+                    onSelectFontStyle = onSelectReaderFontStyle
+                )
+            }
+
+            // Collapsible Split Photo Proof-View
+            AnimatedVisibility(visible = showProofImage && result.imagePath != null) {
+                result.imagePath?.let { path ->
+                    ProofImageViewerCard(
+                        imagePath = path,
+                        title = result.title,
+                        isBengaliUi = isBengaliUi
+                    )
+                }
+            }
+
+            // Main Book Text Paper Sheet (Adaptive Reader Theme + Standard Book Typography)
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                tonalElevation = 1.dp,
+                color = activePalette.paperColor,
+                border = BorderStroke(1.dp, activePalette.borderColor),
+                tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 680.dp)
@@ -389,15 +647,15 @@ fun ScanResultScreen(
                                 if (isBengaliUi) R.string.select_tip_bn else R.string.select_tip_en
                             ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = activePalette.mutedInkColor,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f))
-                                .padding(horizontal = 18.dp, vertical = 8.dp)
+                                .background(activePalette.headerBgColor)
+                                .padding(horizontal = 20.dp, vertical = 8.dp)
                         )
                         HorizontalDivider(
                             thickness = 0.75.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant
+                            color = activePalette.borderColor
                         )
                     }
 
@@ -406,33 +664,40 @@ fun ScanResultScreen(
                             value = result.text,
                             onValueChange = onTextChange,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                fontFamily = NotoBengaliFontFamily,
+                                fontFamily = activeFontFamily,
                                 fontSize = fontSizeSp.sp,
-                                lineHeight = (fontSizeSp * 1.58f).sp
+                                lineHeight = (fontSizeSp * 1.64f).sp,
+                                letterSpacing = 0.15.sp
                             ),
                             colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = activePalette.inkColor,
+                                unfocusedTextColor = activePalette.inkColor,
+                                cursorColor = activePalette.accentColor,
                                 unfocusedBorderColor = Color.Transparent,
-                                focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                focusedBorderColor = activePalette.accentColor.copy(alpha = 0.45f),
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent
                             ),
                             shape = MaterialTheme.shapes.large,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(8.dp)
+                                .padding(10.dp)
                                 .testTag("result_text_editor")
                         )
                     } else {
                         SelectionContainer {
                             Text(
-                                text = result.text,
+                                text = styledReadText,
                                 style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontFamily = NotoBengaliFontFamily,
+                                    fontFamily = activeFontFamily,
                                     fontSize = fontSizeSp.sp,
-                                    lineHeight = (fontSizeSp * 1.62f).sp
+                                    lineHeight = (fontSizeSp * 1.68f).sp,
+                                    letterSpacing = 0.15.sp
                                 ),
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = activePalette.inkColor,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(20.dp)
+                                    .padding(horizontal = 22.dp, vertical = 20.dp)
                                     .testTag("result_selectable_text")
                             )
                         }
@@ -527,7 +792,7 @@ fun ScanResultScreen(
             color = MaterialTheme.colorScheme.outlineVariant
         )
 
-        // Bottom Sticky Copy / Listen / Share Dock
+        // Bottom Sticky Listen / Add Page / Offline Export / Copy Dock
         Surface(
             tonalElevation = 0.dp,
             color = MaterialTheme.colorScheme.surface,
@@ -536,8 +801,8 @@ fun ScanResultScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FilledTonalIconButton(
@@ -569,7 +834,7 @@ fun ScanResultScreen(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     ),
                     modifier = Modifier
-                        .size(50.dp)
+                        .size(48.dp)
                         .testTag("listen_button")
                 ) {
                     Icon(
@@ -585,25 +850,35 @@ fun ScanResultScreen(
                 }
 
                 FilledTonalIconButton(
-                    onClick = {
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            putExtra(Intent.EXTRA_TEXT, result.text)
-                            putExtra(Intent.EXTRA_TITLE, result.title)
-                            type = "text/plain"
-                        }
-                        context.startActivity(Intent.createChooser(sendIntent, result.title))
-                    },
+                    onClick = { showAddPageDialog = true },
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     ),
                     modifier = Modifier
-                        .size(50.dp)
-                        .testTag("share_button")
+                        .size(48.dp)
+                        .testTag("add_page_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Share,
+                        imageVector = Icons.Rounded.NoteAdd,
                         contentDescription = stringResource(
-                            if (isBengaliUi) R.string.share_bn else R.string.share_en
+                            if (isBengaliUi) R.string.add_page_bn else R.string.add_page_en
+                        )
+                    )
+                }
+
+                FilledTonalIconButton(
+                    onClick = { showExportDialog = true },
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("export_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileDownload,
+                        contentDescription = stringResource(
+                            if (isBengaliUi) R.string.export_bn else R.string.export_en
                         )
                     )
                 }
@@ -620,7 +895,7 @@ fun ScanResultScreen(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .height(48.dp)
                         .testTag("copy_all_button")
                 ) {
                     Icon(
@@ -696,7 +971,7 @@ private fun ToolbarSwitchChip(
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(15.dp))
-            Text(text = label, style = MaterialTheme.typography.labelMedium)
+            Text(text = label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
 }

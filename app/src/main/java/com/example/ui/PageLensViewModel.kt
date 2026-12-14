@@ -146,6 +146,9 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
             initialValue = null
         )
 
+    private val _appendTarget = MutableStateFlow<Pair<Long, String>?>(null)
+    val appendTarget: StateFlow<Pair<Long, String>?> = _appendTarget.asStateFlow()
+
     private val _scanUiState = MutableStateFlow<ScanUiState>(ScanUiState.Idle)
     val scanUiState: StateFlow<ScanUiState> = _scanUiState.asStateFlow()
 
@@ -162,6 +165,54 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     fun setOcrMode(mode: OcrMode) {
         viewModelScope.launch {
             prefsRepository.setPreferredMode(mode)
+        }
+    }
+
+    fun setUnwrapParagraphs(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setUnwrapParagraphs(enabled)
+        }
+    }
+
+    fun setTwoColumnMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setTwoColumnMode(enabled)
+        }
+    }
+
+    fun setReaderColorTheme(theme: com.example.data.preferences.ReaderColorTheme) {
+        viewModelScope.launch {
+            prefsRepository.setReaderColorTheme(theme)
+        }
+    }
+
+    fun setReaderFontStyle(style: com.example.data.preferences.ReaderFontStyle) {
+        viewModelScope.launch {
+            prefsRepository.setReaderFontStyle(style)
+        }
+    }
+
+    fun startAddPageFromCamera(recordId: Long, title: String) {
+        _appendTarget.value = recordId to title
+        _scanUiState.value = ScanUiState.Idle
+        _selectedTab.value = AppTab.SCAN
+    }
+
+    fun addPageFromUri(recordId: Long, title: String, uri: Uri) {
+        _appendTarget.value = recordId to title
+        processImageUri(uri)
+    }
+
+    fun cancelAddPageMode() {
+        val target = _appendTarget.value
+        _appendTarget.value = null
+        if (target != null) {
+            viewModelScope.launch {
+                val existing = scanRepository.getScanById(target.first)
+                if (existing != null) {
+                    openSavedScan(existing)
+                }
+            }
         }
     }
 
@@ -206,12 +257,23 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     fun confirmCropAndScan(
         croppedBitmap: Bitmap,
         contrastStrength: Float = 0.5f,
-        autoDeskew: Boolean = true
+        autoDeskew: Boolean = true,
+        unwrapParagraphs: Boolean = userPrefs.value.unwrapParagraphs,
+        twoColumnMode: Boolean = userPrefs.value.twoColumnMode
     ) {
         val mode = (_scanUiState.value as? ScanUiState.Cropping)?.mode ?: userPrefs.value.preferredMode
         viewModelScope.launch {
+            prefsRepository.setUnwrapParagraphs(unwrapParagraphs)
+            prefsRepository.setTwoColumnMode(twoColumnMode)
             _scanUiState.value = ScanUiState.Extracting(mode = mode, imagePath = null)
-            processBitmapInternal(croppedBitmap, mode, contrastStrength, autoDeskew)
+            processBitmapInternal(
+                bitmap = croppedBitmap,
+                mode = mode,
+                contrastStrength = contrastStrength,
+                autoDeskew = autoDeskew,
+                unwrapParagraphs = unwrapParagraphs,
+                twoColumnMode = twoColumnMode
+            )
         }
     }
 
@@ -219,7 +281,9 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
         bitmap: Bitmap,
         mode: OcrMode,
         contrastStrength: Float,
-        autoDeskew: Boolean
+        autoDeskew: Boolean,
+        unwrapParagraphs: Boolean,
+        twoColumnMode: Boolean
     ) {
         var savedPath: String? = null
         try {
@@ -230,7 +294,9 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
                 bitmap = bitmap,
                 mode = mode,
                 contrastStrength = contrastStrength,
-                autoDeskew = autoDeskew
+                autoDeskew = autoDeskew,
+                unwrapParagraphs = unwrapParagraphs,
+                twoColumnMode = twoColumnMode
             )
             handleExtractedResult(
                 extractedText = extracted,
@@ -259,6 +325,36 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
             _scanUiState.value = ScanUiState.EmptyDetected(mode = mode, imagePath = imagePath)
             return
         }
+
+        val appendInfo = _appendTarget.value
+        if (appendInfo != null) {
+            val existing = scanRepository.getScanById(appendInfo.first)
+            if (existing != null) {
+                val pageCount = Regex("--- (?:পাতা|Page) \\d+ ---").findAll(existing.extractedText).count() + 2
+                val divider = if (userPrefs.value.isBengaliUi) {
+                    "\n\n--- পাতা $pageCount ---\n\n"
+                } else {
+                    "\n\n--- Page $pageCount ---\n\n"
+                }
+                val combinedText = existing.extractedText.trimEnd() + divider + cleaned
+                val updatedRecord = existing.copy(
+                    extractedText = combinedText,
+                    imagePath = imagePath ?: existing.imagePath
+                )
+                scanRepository.updateScan(updatedRecord)
+                _appendTarget.value = null
+                _scanUiState.value = ScanUiState.Result(
+                    recordId = updatedRecord.id,
+                    title = updatedRecord.title,
+                    text = combinedText,
+                    mode = OcrMode.fromStored(updatedRecord.mode),
+                    imagePath = updatedRecord.imagePath
+                )
+                return
+            }
+            _appendTarget.value = null
+        }
+
         val autoTitle = buildDefaultTitle(cleaned)
         val newId = scanRepository.saveScan(
             ScanRecord(
@@ -379,6 +475,7 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openSavedScan(record: ScanRecord) {
+        _appendTarget.value = null
         val mode = OcrMode.fromStored(record.mode)
         _scanUiState.value = ScanUiState.Result(
             recordId = record.id,
@@ -390,7 +487,13 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun closeScanResult() {
-        _scanUiState.value = ScanUiState.Idle
+        val wasCropping = _scanUiState.value is ScanUiState.Cropping
+        if (wasCropping && _appendTarget.value != null) {
+            cancelAddPageMode()
+        } else {
+            _appendTarget.value = null
+            _scanUiState.value = ScanUiState.Idle
+        }
     }
 
     fun deleteScan(id: Long) {

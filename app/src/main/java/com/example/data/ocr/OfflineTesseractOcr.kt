@@ -53,7 +53,9 @@ class OfflineTesseractOcr(private val context: Context) {
         bitmap: Bitmap,
         languageCode: String,
         contrastStrength: Float = 0.5f,
-        autoDeskew: Boolean = true
+        autoDeskew: Boolean = true,
+        unwrapParagraphs: Boolean = true,
+        twoColumnMode: Boolean = false
     ): String {
         ensureTrainedDataReady()
         val isBengaliMode = languageCode.contains("ben")
@@ -74,16 +76,24 @@ class OfflineTesseractOcr(private val context: Context) {
                 tess.setVariable("preserve_interword_spaces", "1")
                 tess.setImage(preparedBitmap)
 
-                val fallbackText = tess.utF8Text ?: ""
-                val confidenceFiltered = extractConfidenceFilteredText(
+                val lineBoxes = extractConfidenceFilteredLines(
                     tess = tess,
                     isBengaliMode = isBengaliMode
                 )
-                val rawToClean = confidenceFiltered.ifBlank { fallbackText }
-                BookLayoutFormatter.postProcessOfflineText(
-                    raw = rawToClean,
-                    isBengaliMode = isBengaliMode
-                )
+                if (lineBoxes.isNotEmpty()) {
+                    BookLayoutFormatter.formatStructuredBookLines(
+                        lines = lineBoxes,
+                        unwrapParagraphs = unwrapParagraphs,
+                        twoColumnMode = twoColumnMode,
+                        isBengaliMode = isBengaliMode
+                    )
+                } else {
+                    val fallbackText = tess.utF8Text ?: ""
+                    BookLayoutFormatter.postProcessOfflineText(
+                        raw = fallbackText,
+                        isBengaliMode = isBengaliMode
+                    )
+                }
             } finally {
                 tess.recycle()
                 if (preparedBitmap !== bitmap && !preparedBitmap.isRecycled) {
@@ -93,29 +103,35 @@ class OfflineTesseractOcr(private val context: Context) {
         }
     }
 
-    private fun extractConfidenceFilteredText(
+    private fun extractConfidenceFilteredLines(
         tess: TessBaseAPI,
         isBengaliMode: Boolean
-    ): String {
-        val iterator: ResultIterator = tess.resultIterator ?: return ""
+    ): List<OcrLineBox> {
+        val iterator: ResultIterator = tess.resultIterator ?: return emptyList()
         return try {
             iterator.begin()
-            val paragraphs = StringBuilder()
+            val collectedLines = mutableListOf<OcrLineBox>()
             val currentLineWords = mutableListOf<String>()
             var currentLineHasBengali = false
             var currentLineConf = 0f
+            var currentLineRect: android.graphics.Rect? = null
 
             fun flushLine(endParagraph: Boolean) {
-                if (currentLineWords.isNotEmpty()) {
-                    if (paragraphs.isNotEmpty()) {
-                        paragraphs.append('\n')
-                    }
-                    paragraphs.append(currentLineWords.joinToString(" "))
-                    currentLineWords.clear()
+                val rect = currentLineRect
+                if (currentLineWords.isNotEmpty() && rect != null) {
+                    collectedLines.add(
+                        OcrLineBox(
+                            text = currentLineWords.joinToString(" "),
+                            left = rect.left,
+                            top = rect.top,
+                            right = rect.right,
+                            bottom = rect.bottom,
+                            paraBreakAfter = endParagraph
+                        )
+                    )
                 }
-                if (endParagraph && paragraphs.isNotEmpty() && !paragraphs.endsWith("\n\n")) {
-                    paragraphs.append('\n')
-                }
+                currentLineWords.clear()
+                currentLineRect = null
             }
 
             do {
@@ -123,6 +139,7 @@ class OfflineTesseractOcr(private val context: Context) {
                     currentLineConf = iterator.confidence(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
                     val lineRaw = iterator.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE).orEmpty()
                     currentLineHasBengali = lineRaw.any { it in '\u0980'..'\u09FF' }
+                    currentLineRect = iterator.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
                 }
 
                 val word = iterator.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_WORD)?.trim().orEmpty()
@@ -153,9 +170,9 @@ class OfflineTesseractOcr(private val context: Context) {
             } while (iterator.next(TessBaseAPI.PageIteratorLevel.RIL_WORD))
 
             flushLine(endParagraph = false)
-            paragraphs.toString()
+            collectedLines
         } catch (_: Exception) {
-            ""
+            emptyList()
         } finally {
             iterator.delete()
         }

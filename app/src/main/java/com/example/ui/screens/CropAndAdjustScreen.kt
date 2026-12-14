@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,15 +24,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.ViewColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,8 +102,10 @@ fun CropAndAdjustScreen(
     sourceBitmap: Bitmap,
     ocrMode: OcrMode,
     isBengaliUi: Boolean,
+    initialUnwrapParagraphs: Boolean = true,
+    initialTwoColumnMode: Boolean = false,
     onRotateBitmap: () -> Unit,
-    onConfirmCrop: (Bitmap, Float, Boolean) -> Unit,
+    onConfirmCrop: (Bitmap, Float, Boolean, Boolean, Boolean) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -112,6 +118,8 @@ fun CropAndAdjustScreen(
 
     var showFilterPreview by remember { mutableStateOf(false) }
     var autoDeskew by remember { mutableStateOf(true) }
+    var unwrapParagraphs by remember(initialUnwrapParagraphs) { mutableStateOf(initialUnwrapParagraphs) }
+    var twoColumnMode by remember(initialTwoColumnMode) { mutableStateOf(initialTwoColumnMode) }
     var contrastStrength by remember { mutableFloatStateOf(0.5f) }
 
     var filteredPreviewBitmap by remember(sourceBitmap) { mutableStateOf<ImageBitmap?>(null) }
@@ -236,12 +244,13 @@ fun CropAndAdjustScreen(
                 .padding(horizontal = 20.dp, vertical = 2.dp)
         )
 
-        // Smart Accuracy Controls Row (Filter Preview + Auto-Align)
+        // Smart Accuracy & Layout Controls Row (Filter Preview, Auto-Align, Smart Wrap, 2-Column)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.Center,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
@@ -281,45 +290,41 @@ fun CropAndAdjustScreen(
                         ),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (showFilterPreview) FontWeight.Bold else FontWeight.Medium,
-                        color = if (showFilterPreview) InkNavyDeep else Color.White
+                        color = if (showFilterPreview) InkNavyDeep else Color.White,
+                        maxLines = 1
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Surface(
-                onClick = { autoDeskew = !autoDeskew },
-                shape = CircleShape,
-                color = if (autoDeskew) SageSoft.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f),
-                border = BorderStroke(
-                    0.75.dp,
-                    if (autoDeskew) SageSoft.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.18f)
+            CropOptionToggleChip(
+                selected = autoDeskew,
+                label = stringResource(
+                    if (isBengaliUi) R.string.auto_align_bn else R.string.auto_align_en
                 ),
-                modifier = Modifier
-                    .height(36.dp)
-                    .testTag("crop_auto_align_toggle")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Straighten,
-                        contentDescription = null,
-                        tint = if (autoDeskew) SageSoft else Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = stringResource(
-                            if (isBengaliUi) R.string.auto_align_bn else R.string.auto_align_en
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (autoDeskew) SageSoft else Color.White.copy(alpha = 0.78f)
-                    )
-                }
-            }
+                icon = Icons.Rounded.Straighten,
+                onClick = { autoDeskew = !autoDeskew },
+                modifier = Modifier.testTag("crop_auto_align_toggle")
+            )
+
+            CropOptionToggleChip(
+                selected = unwrapParagraphs,
+                label = stringResource(
+                    if (isBengaliUi) R.string.unwrap_para_bn else R.string.unwrap_para_en
+                ),
+                icon = Icons.AutoMirrored.Rounded.WrapText,
+                onClick = { unwrapParagraphs = !unwrapParagraphs },
+                modifier = Modifier.testTag("crop_unwrap_toggle")
+            )
+
+            CropOptionToggleChip(
+                selected = twoColumnMode,
+                label = stringResource(
+                    if (isBengaliUi) R.string.two_column_bn else R.string.two_column_en
+                ),
+                icon = Icons.Rounded.ViewColumn,
+                onClick = { twoColumnMode = !twoColumnMode },
+                modifier = Modifier.testTag("crop_two_column_toggle")
+            )
         }
 
         // Interactive Crop Viewport
@@ -584,7 +589,7 @@ fun CropAndAdjustScreen(
                         rightNorm = rightNorm,
                         bottomNorm = bottomNorm
                     )
-                    onConfirmCrop(cropped, contrastStrength, autoDeskew)
+                    onConfirmCrop(cropped, contrastStrength, autoDeskew, unwrapParagraphs, twoColumnMode)
                 },
                 shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(
@@ -609,6 +614,45 @@ fun CropAndAdjustScreen(
                     style = MaterialTheme.typography.titleSmall
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun CropOptionToggleChip(
+    selected: Boolean,
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) SageSoft.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f),
+        border = BorderStroke(
+            0.75.dp,
+            if (selected) SageSoft.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.18f)
+        ),
+        modifier = modifier.height(36.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) SageSoft else Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) SageSoft else Color.White.copy(alpha = 0.78f),
+                maxLines = 1
+            )
         }
     }
 }

@@ -15,6 +15,20 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+data class OcrLineBox(
+    val text: String,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val paraBreakAfter: Boolean = false
+) {
+    val width: Int get() = (right - left).coerceAtLeast(1)
+    val height: Int get() = (bottom - top).coerceAtLeast(1)
+    val centerX: Float get() = (left + right) / 2f
+    val centerY: Float get() = (top + bottom) / 2f
+}
+
 object BookLayoutFormatter {
 
     /**
@@ -349,111 +363,154 @@ object BookLayoutFormatter {
     }
 
     /**
-     * Formats ML Kit VisionText into book-faithful lines, paragraphs, indentation, and column order.
+     * Formats ML Kit VisionText into smart-unwrapped paragraphs or exact book lines,
+     * optionally splitting 2-column layouts cleanly left-column-first then right-column.
      */
-    fun formatMlKitBookLayout(visionText: Text): String {
-        val blocks = visionText.textBlocks.filter { it.text.isNotBlank() }
-        if (blocks.isEmpty()) return ""
-
-        val allLines = blocks.flatMap { it.lines }.filter { it.text.isNotBlank() }
-        if (allLines.isEmpty()) return ""
-
-        val heights = allLines.mapNotNull { it.boundingBox?.height()?.takeIf { h -> h > 0 } }.sorted()
-        val medianLineHeight = if (heights.isNotEmpty()) {
-            heights[heights.size / 2].toFloat()
-        } else {
-            28f
-        }
-
-        val orderedBlocks = sortBlocksInReadingOrder(blocks)
-
-        val output = StringBuilder()
-        orderedBlocks.forEachIndexed { blockIdx, block ->
-            val lines = block.lines
-                .filter { it.text.isNotBlank() }
-                .sortedWith(
-                    compareBy<Text.Line>(
-                        { (it.boundingBox?.centerY() ?: 0) / (medianLineHeight * 0.6f).toInt().coerceAtLeast(1) },
-                        { it.boundingBox?.left ?: 0 }
+    fun formatMlKitBookLayout(
+        visionText: Text,
+        unwrapParagraphs: Boolean = true,
+        twoColumnMode: Boolean = false
+    ): String {
+        val rawLines = visionText.textBlocks
+            .flatMap { block ->
+                val blockLines = block.lines.filter { it.text.isNotBlank() }
+                blockLines.mapIndexedNotNull { idx, line ->
+                    val box = line.boundingBox ?: return@mapIndexedNotNull null
+                    OcrLineBox(
+                        text = line.text.trim(),
+                        left = box.left,
+                        top = box.top,
+                        right = box.right,
+                        bottom = box.bottom,
+                        paraBreakAfter = idx == blockLines.lastIndex
                     )
-                )
-            if (lines.isEmpty()) return@forEachIndexed
-
-            val blockLeft = lines.minOfOrNull { it.boundingBox?.left ?: Int.MAX_VALUE } ?: 0
-
-            if (blockIdx > 0 && output.isNotEmpty()) {
-                val prevBlock = orderedBlocks[blockIdx - 1]
-                val prevBottom = prevBlock.boundingBox?.bottom ?: 0
-                val currTop = block.boundingBox?.top ?: 0
-                val verticalJump = currTop - prevBottom
-                if (verticalJump > medianLineHeight * 0.45f ||
-                    prevBlock.boundingBox?.right?.let { it < (block.boundingBox?.left ?: 0) } == true
-                ) {
-                    output.append("\n\n")
-                } else {
-                    output.append("\n")
                 }
             }
-
-            var prevBox: Rect? = null
-            lines.forEachIndexed { lineIdx, line ->
-                val box = line.boundingBox
-                val text = line.text.trim()
-                if (lineIdx == 0) {
-                    output.append(text)
-                } else {
-                    val sameRow = if (prevBox != null && box != null) {
-                        abs(prevBox!!.centerY() - box.centerY()) < medianLineHeight * 0.45f
-                    } else {
-                        false
-                    }
-
-                    if (sameRow && prevBox != null && box != null) {
-                        val hGap = box.left - prevBox!!.right
-                        if (hGap > medianLineHeight * 1.8f) {
-                            output.append("   ")
-                        } else {
-                            output.append(' ')
-                        }
-                        output.append(text)
-                    } else {
-                        val vGap = if (prevBox != null && box != null) {
-                            (box.top - prevBox!!.bottom).toFloat()
-                        } else {
-                            0f
-                        }
-                        val isIndented = box != null && (box.left - blockLeft) > medianLineHeight * 1.15f
-                        if (vGap > medianLineHeight * 0.72f || isIndented) {
-                            output.append("\n\n")
-                        } else {
-                            output.append('\n')
-                        }
-                        output.append(text)
-                    }
-                }
-                prevBox = box
-            }
-        }
-
-        return postProcessOfflineText(output.toString(), isBengaliMode = false)
+        if (rawLines.isEmpty()) return ""
+        return formatStructuredBookLines(
+            lines = rawLines,
+            unwrapParagraphs = unwrapParagraphs,
+            twoColumnMode = twoColumnMode,
+            isBengaliMode = false
+        )
     }
 
-    private fun sortBlocksInReadingOrder(blocks: List<Text.TextBlock>): List<Text.TextBlock> {
-        return blocks.sortedWith { a, b ->
-            val ra = a.boundingBox ?: return@sortedWith 0
-            val rb = b.boundingBox ?: return@sortedWith 0
+    /**
+     * Pure-Kotlin geometry-aware book layout engine shared by both Tesseract (Bengali/Mixed)
+     * and ML Kit (English). Handles:
+     * - 2-column gutter detection (left column top-to-bottom, then right column, keeping top spanning titles)
+     * - Smart paragraph unwrapping (joins margin-wrapped lines within a paragraph; breaks only on genuine
+     *   paragraph endings, vertical paragraph spacing, indentation, or headings)
+     * - Optional exact book-line preservation when [unwrapParagraphs] is false
+     */
+    fun formatStructuredBookLines(
+        lines: List<OcrLineBox>,
+        unwrapParagraphs: Boolean = true,
+        twoColumnMode: Boolean = false,
+        isBengaliMode: Boolean = true
+    ): String {
+        val valid = lines.filter { it.text.isNotBlank() }
+        if (valid.isEmpty()) return ""
 
-            val overlapTop = maxOf(ra.top, rb.top)
-            val overlapBottom = minOf(ra.bottom, rb.bottom)
-            val overlapHeight = (overlapBottom - overlapTop).coerceAtLeast(0)
-            val minHeight = minOf(ra.height(), rb.height()).coerceAtLeast(1)
+        val sortedHeights = valid.map { it.height }.sorted()
+        val medianH = sortedHeights[sortedHeights.size / 2].toFloat().coerceAtLeast(14f)
 
-            if (overlapHeight > minHeight * 0.5f) {
-                ra.left.compareTo(rb.left)
+        val rawFormatted = if (twoColumnMode && valid.size >= 4) {
+            formatTwoColumnPage(valid, medianH, unwrapParagraphs, isBengaliMode)
+        } else {
+            formatSingleColumnLines(valid, medianH, unwrapParagraphs, isBengaliMode)
+        }
+
+        return postProcessOfflineText(rawFormatted, isBengaliMode = isBengaliMode)
+    }
+
+    private fun formatTwoColumnPage(
+        lines: List<OcrLineBox>,
+        medianH: Float,
+        unwrapParagraphs: Boolean,
+        isBengaliMode: Boolean
+    ): String {
+        val minLeft = lines.minOf { it.left }
+        val maxRight = lines.maxOf { it.right }
+        val totalSpan = (maxRight - minLeft).coerceAtLeast(1)
+
+        // Find optimal vertical gutter split inside the middle 38%..62% band
+        val searchStart = minLeft + (totalSpan * 0.38f).roundToInt()
+        val searchEnd = minLeft + (totalSpan * 0.62f).roundToInt()
+        val step = (totalSpan / 40).coerceAtLeast(4)
+        val crossMargin = (medianH * 0.5f).roundToInt()
+
+        var bestGutter = minLeft + totalSpan / 2
+        var bestScore = Int.MAX_VALUE
+        var x = searchStart
+        while (x <= searchEnd) {
+            var crossCount = 0
+            var leftCount = 0
+            var rightCount = 0
+            for (line in lines) {
+                if (line.left < x - crossMargin && line.right > x + crossMargin) {
+                    crossCount++
+                } else if (line.centerX <= x) {
+                    leftCount++
+                } else {
+                    rightCount++
+                }
+            }
+            val score = crossCount * 12 + abs(leftCount - rightCount)
+            if (score < bestScore) {
+                bestScore = score
+                bestGutter = x
+            }
+            x += step
+        }
+
+        val spanThreshold = (medianH * 0.65f).roundToInt()
+        val spanning = mutableListOf<OcrLineBox>()
+        val leftCol = mutableListOf<OcrLineBox>()
+        val rightCol = mutableListOf<OcrLineBox>()
+
+        for (line in lines) {
+            if (line.left < bestGutter - spanThreshold && line.right > bestGutter + spanThreshold) {
+                spanning.add(line)
+            } else if (line.centerX <= bestGutter) {
+                leftCol.add(line)
             } else {
-                ra.top.compareTo(rb.top)
+                rightCol.add(line)
             }
         }
+
+        if (leftCol.size < 2 || rightCol.size < 2) {
+            return formatSingleColumnLines(lines, medianH, unwrapParagraphs, isBengaliMode)
+        }
+
+        val firstColumnTop = minOf(leftCol.minOf { it.top }, rightCol.minOf { it.top })
+        val topHeadings = spanning.filter { it.top < firstColumnTop + medianH }
+        val bottomSpanning = spanning.filter { it.top >= firstColumnTop + medianH }
+
+        val sections = mutableListOf<String>()
+        if (topHeadings.isNotEmpty()) {
+            sections += formatSingleColumnLines(topHeadings, medianH, unwrapParagraphs = false, isBengaliMode = isBengaliMode)
+        }
+        sections += formatSingleColumnLines(leftCol, medianH, unwrapParagraphs, isBengaliMode)
+        sections += formatSingleColumnLines(rightCol, medianH, unwrapParagraphs, isBengaliMode)
+        if (bottomSpanning.isNotEmpty()) {
+            sections += formatSingleColumnLines(bottomSpanning, medianH, unwrapParagraphs, isBengaliMode)
+        }
+        return sections.filter { it.isNotBlank() }.joinToString("\n\n")
+    }
+
+    private fun formatSingleColumnLines(
+        lines: List<OcrLineBox>,
+        medianH: Float,
+        unwrapParagraphs: Boolean,
+        isBengaliMode: Boolean
+    ): String {
+        return BookLayoutPatternEngine.formatColumnWithPatterns(
+            lines = lines,
+            medianH = medianH,
+            unwrapParagraphs = unwrapParagraphs,
+            isBengaliMode = isBengaliMode
+        )
     }
 
     private val DETACHED_BENGALI_SIGNS_REGEX = Regex("\\s+([\u0981-\u0983\u09BC\u09BE-\u09CD\u09D7]+)")
@@ -464,7 +521,9 @@ object BookLayoutFormatter {
 
     private val LEADING_SPECK_QUOTE_REGEX = Regex("(^|\\s)['`]+(?=[\u0980-\u09FF])")
     private val TRAILING_SPECK_QUOTE_REGEX = Regex("([\u0980-\u09FF\u0964?!,])['`]+(?=\\s|$)")
-    private val INLINE_SPECK_DOT_COLON_BN_REGEX = Regex("([\u0980-\u09FF]{2,})[.:]+\\s*([\u0980-\u09FF])")
+    private val INLINE_SPECK_DOT_BN_REGEX = Regex("([\u0980-\u09FF]{2,})\\.+\\s*(?=[\u0980-\u09FF])")
+    private val INLINE_SPECK_TIGHT_COLON_BN_REGEX = Regex("([\u0980-\u09FF]{2,}):(?=[\u0980-\u09FF])")
+    private val MID_LINE_SPECK_COLON_BN_REGEX = Regex("(?<=\\s)([\u0980-\u09FF]{2,}):\\s+(?=[\u0980-\u09FF])")
     private val TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX = Regex("([\u0964?!])[.,:;]+")
     private val TRAILING_COLON_SEMI_BN_LINE_REGEX = Regex("([\u0980-\u09FF])[:;]+$")
     private val REPEATED_PUNCT_BURST_REGEX = Regex("[.:;]{2,}")
@@ -493,7 +552,9 @@ object BookLayoutFormatter {
                     current = REPEATED_PUNCT_BURST_REGEX.replace(current, " ")
                     current = LEADING_SPECK_QUOTE_REGEX.replace(current, "$1")
                     current = TRAILING_SPECK_QUOTE_REGEX.replace(current, "$1")
-                    current = INLINE_SPECK_DOT_COLON_BN_REGEX.replace(current, "$1 $2")
+                    current = INLINE_SPECK_DOT_BN_REGEX.replace(current, "$1 ")
+                    current = INLINE_SPECK_TIGHT_COLON_BN_REGEX.replace(current, "$1 ")
+                    current = MID_LINE_SPECK_COLON_BN_REGEX.replace(current, "$1 ")
                     current = TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX.replace(current, "$1")
                     current = BENGALI_SPACE_BEFORE_PUNCT_REGEX.replace(current, "$1")
                     current = TRAILING_COLON_SEMI_BN_LINE_REGEX.replace(current, "$1")

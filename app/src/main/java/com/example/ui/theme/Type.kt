@@ -28,6 +28,13 @@ val NotoBengaliFontFamily = FontFamily(
     Font(R.font.noto_sans_bengali, FontWeight.Bold)
 )
 
+val NotoSerifBengaliFontFamily = FontFamily(
+    Font(R.font.noto_serif_bengali, FontWeight.Normal),
+    Font(R.font.noto_serif_bengali, FontWeight.Medium),
+    Font(R.font.noto_serif_bengali, FontWeight.SemiBold),
+    Font(R.font.noto_serif_bengali, FontWeight.Bold)
+)
+
 val PageLensTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = FrauncesFontFamily,

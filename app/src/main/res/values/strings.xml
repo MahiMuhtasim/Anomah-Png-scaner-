@@ -117,4 +117,52 @@
     <string name="close_cd_en">Close</string>
     <string name="retry_bn">আবার চেষ্টা করুন</string>
     <string name="retry_en">Try Again</string>
+
+    <!-- Layout Formatting & 2-Column Options -->
+    <string name="unwrap_para_bn">অটো-ফরম্যাট</string>
+    <string name="unwrap_para_en">Auto Format</string>
+    <string name="two_column_bn">২-কলাম</string>
+    <string name="two_column_en">2-Column</string>
+
+    <!-- Multi-Page Append -->
+    <string name="add_page_bn">+ পাতা</string>
+    <string name="add_page_en">+ Page</string>
+    <string name="add_page_title_bn">নতুন পাতা যোগ করুন</string>
+    <string name="add_page_title_en">Add Another Page</string>
+    <string name="add_via_camera_bn">ক্যামেরা দিয়ে তুলুন</string>
+    <string name="add_via_camera_en">Scan with Camera</string>
+    <string name="add_via_gallery_bn">গ্যালারি থেকে নিন</string>
+    <string name="add_via_gallery_en">Pick from Gallery</string>
+    <string name="adding_page_banner_bn">পাতা যোগ হচ্ছে:</string>
+    <string name="adding_page_banner_en">Adding page to:</string>
+
+    <!-- Proof View & Reader Appearance -->
+    <string name="proof_view_bn">ছবি দেখুন</string>
+    <string name="proof_view_en">Proof Image</string>
+    <string name="reader_color_bn">পড়ার রঙ</string>
+    <string name="reader_color_en">Colors</string>
+    <string name="reader_palette_label_bn">পড়ার রঙ (বর্ণান্ধ বান্ধব ও আরামদায়ক)</string>
+    <string name="reader_palette_label_en">Reading Palette (High-Contrast &amp; Colorblind Safe)</string>
+    <string name="font_style_label_bn">লেখার স্টাইল</string>
+    <string name="font_style_label_en">Typeface Style</string>
+    <string name="font_serif_bn">বই স্ট্যান্ডার্ড</string>
+    <string name="font_serif_en">Book Serif</string>
+    <string name="font_sans_bn">সিম্পল</string>
+    <string name="font_sans_en">Clean Sans</string>
+
+    <!-- Offline Export -->
+    <string name="export_bn">এক্সপোর্ট</string>
+    <string name="export_en">Export</string>
+    <string name="export_title_bn">অফলাইন এক্সপোর্ট</string>
+    <string name="export_title_en">Offline Export</string>
+    <string name="save_pdf_bn">PDF সেভ করুন</string>
+    <string name="save_pdf_en">Save as PDF</string>
+    <string name="share_pdf_bn">PDF শেয়ার করুন</string>
+    <string name="share_pdf_en">Share PDF</string>
+    <string name="save_txt_bn">TXT ফাইল সেভ করুন</string>
+    <string name="save_txt_en">Save as .TXT</string>
+    <string name="share_txt_bn">টেক্সট শেয়ার করুন</string>
+    <string name="share_txt_en">Share Text</string>
+    <string name="export_saved_bn">ফাইল সফলভাবে সেভ হয়েছে!</string>
+    <string name="export_saved_en">File saved successfully!</string>
 </resources>
