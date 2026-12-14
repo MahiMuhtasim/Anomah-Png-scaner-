@@ -1,6 +1,8 @@
 package com.example.data.ocr
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Rect
 import com.google.mlkit.vision.text.Text
 import kotlin.math.abs
@@ -10,8 +12,51 @@ import kotlin.math.min
 object BookLayoutFormatter {
 
     /**
-     * Removes shadows, uneven desk lighting, and paper tint from photographed book pages
-     * using Bradley-Roth local integral-image adaptive thresholding with soft edge anti-aliasing.
+     * Upscales small images for Tesseract LSTM x-height requirements, removes shadows & reverse-page
+     * bleed-through via gentle smoothing + offset-guarded Bradley-Roth adaptive thresholding,
+     * removes isolated 1px speckles, and pads a crisp white margin for edge-line accuracy.
+     */
+    fun prepareBookPageForTesseract(source: Bitmap): Bitmap {
+        val scaled = upscaleForOcrIfSmall(source)
+        val thresholded = enhanceBookPageAdaptive(scaled)
+        if (scaled !== source && !scaled.isRecycled) {
+            scaled.recycle()
+        }
+        val padded = addWhiteMargin(thresholded, marginPx = 24)
+        if (thresholded !== source && thresholded !== padded && !thresholded.isRecycled) {
+            thresholded.recycle()
+        }
+        return padded
+    }
+
+    private fun upscaleForOcrIfSmall(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        val maxSide = max(w, h)
+        if (maxSide >= 1800) return source
+
+        val targetMax = 2000f
+        val scale = (targetMax / maxSide.toFloat()).coerceAtMost(2.5f)
+        val targetW = (w * scale).toInt().coerceAtLeast(1)
+        val targetH = (h * scale).toInt().coerceAtLeast(1)
+        if (targetW.toLong() * targetH.toLong() > 6_200_000L) return source
+        return Bitmap.createScaledBitmap(source, targetW, targetH, true)
+    }
+
+    private fun addWhiteMargin(source: Bitmap, marginPx: Int): Bitmap {
+        val outW = source.width + marginPx * 2
+        val outH = source.height + marginPx * 2
+        val padded = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(padded)
+        canvas.drawColor(Color.WHITE)
+        canvas.drawBitmap(source, marginPx.toFloat(), marginPx.toFloat(), null)
+        return padded
+    }
+
+    /**
+     * Removes shadows, uneven desk lighting, paper grain, and reverse-page ink bleed-through
+     * from photographed book pages using gentle 3x3 smoothing, offset-guarded Bradley-Roth
+     * adaptive thresholding, and isolated speckle removal.
      */
     fun enhanceBookPageAdaptive(source: Bitmap): Bitmap {
         val width = source.width
@@ -40,35 +85,38 @@ object BookLayoutFormatter {
             lum[i] = (299 * r + 587 * g + 114 * b) / 1000
         }
 
-        // 2. Mild unsharp-mask / stroke sharpening on luminance so thin Bengali matra stay intact
-        val sharp = IntArray(totalPixels)
-        System.arraycopy(lum, 0, sharp, 0, totalPixels)
+        // 2. Gentle 3x3 noise-taming smoothing (tames paper grain & JPEG speckles without blurring matra)
+        val smooth = IntArray(totalPixels)
+        System.arraycopy(lum, 0, smooth, 0, totalPixels)
         for (y in 1 until height - 1) {
             val rowOffset = y * width
             for (x in 1 until width - 1) {
                 val idx = rowOffset + x
-                val center = lum[idx]
-                val neighborsAvg = (lum[idx - 1] + lum[idx + 1] + lum[idx - width] + lum[idx + width]) shr 2
-                val boosted = center + ((center - neighborsAvg) shr 1)
-                sharp[idx] = boosted.coerceIn(0, 255)
+                smooth[idx] = (
+                    (lum[idx] shl 2) +
+                        lum[idx - 1] +
+                        lum[idx + 1] +
+                        lum[idx - width] +
+                        lum[idx + width]
+                    ) shr 3
             }
         }
 
-        // 3. Build 2D Integral Image over sharpened luminance (LongArray avoids overflow)
+        // 3. Build 2D Integral Image over smoothed luminance
         val integral = LongArray(totalPixels)
         for (y in 0 until height) {
             var rowSum = 0L
             val rowOffset = y * width
             for (x in 0 until width) {
                 val idx = rowOffset + x
-                rowSum += sharp[idx].toLong()
+                rowSum += smooth[idx].toLong()
                 integral[idx] = if (y == 0) rowSum else integral[idx - width] + rowSum
             }
         }
 
-        // 4. Local Adaptive Soft-Thresholding (removes shadows while keeping smooth stroke edges)
-        val windowRadius = (max(width, height) / 28).coerceIn(14, 64)
-        val outPixels = IntArray(totalPixels)
+        // 4. Bleed-through resistant Adaptive Soft-Thresholding
+        val windowRadius = (max(width, height) / 34).coerceIn(16, 56)
+        val grayOut = IntArray(totalPixels)
         for (y in 0 until height) {
             val y1 = max(0, y - windowRadius)
             val y2 = min(height - 1, y + windowRadius)
@@ -84,11 +132,11 @@ object BookLayoutFormatter {
                 if (x1 > 0 && y1 > 0) sum += integral[(y1 - 1) * width + (x1 - 1)]
 
                 val localMean = (sum / count).toInt()
-                val valLum = sharp[rowOffset + x]
+                val valLum = smooth[rowOffset + x]
 
-                // Soft ramp between 83% and 95% of local background brightness
-                val lowThresh = (localMean * 83) / 100
-                val highThresh = (localMean * 95) / 100
+                // Offset guard prevents faint reverse-side bleed-through or paper grain from turning black
+                val highThresh = min(localMean - 12, (localMean * 90) / 100)
+                val lowThresh = min(localMean - 28, (localMean * 75) / 100)
 
                 val finalGray = when {
                     valLum <= lowThresh -> 0
@@ -98,7 +146,32 @@ object BookLayoutFormatter {
                         (((valLum - lowThresh) * 255) / span).coerceIn(0, 255)
                     }
                 }
-                outPixels[rowOffset + x] = (0xFF shl 24) or (finalGray shl 16) or (finalGray shl 8) or finalGray
+                grayOut[rowOffset + x] = finalGray
+            }
+        }
+
+        // 5. Despeckle pass: remove isolated 1px/2px dark specks surrounded by white paper
+        val outPixels = IntArray(totalPixels)
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                val idx = rowOffset + x
+                var g = grayOut[idx]
+                if (g < 140 && x in 1 until (width - 1) && y in 1 until (height - 1)) {
+                    var darkNeighbors = 0
+                    if (grayOut[idx - width - 1] < 180) darkNeighbors++
+                    if (grayOut[idx - width] < 180) darkNeighbors++
+                    if (grayOut[idx - width + 1] < 180) darkNeighbors++
+                    if (grayOut[idx - 1] < 180) darkNeighbors++
+                    if (grayOut[idx + 1] < 180) darkNeighbors++
+                    if (grayOut[idx + width - 1] < 180) darkNeighbors++
+                    if (grayOut[idx + width] < 180) darkNeighbors++
+                    if (grayOut[idx + width + 1] < 180) darkNeighbors++
+                    if (darkNeighbors <= 1) {
+                        g = 255
+                    }
+                }
+                outPixels[idx] = (0xFF shl 24) or (g shl 16) or (g shl 8) or g
             }
         }
 
@@ -218,12 +291,21 @@ object BookLayoutFormatter {
     private val DETACHED_BENGALI_SIGNS_REGEX = Regex("\\s+([\u0981-\u0983\u09BC\u09BE-\u09CD\u09D7]+)")
     private val BENGALI_PIPE_END_REGEX = Regex("([\u0980-\u09FF])\\s*\\|+")
     private val BENGALI_SPACE_BEFORE_PUNCT_REGEX = Regex("\\s+([\u0964,?!;:])")
-    private val NOISE_ONLY_LINE_REGEX = Regex("^[\\s|~`^_•·=*\\\\/]{1,4}$")
+    private val NOISE_ONLY_LINE_REGEX = Regex("^[\\s.,:;\"'`~|\\-_=+•·*\\\\/]{1,10}$")
     private val MULTI_SPACE_REGEX = Regex(" {2,}")
 
+    // Stray speck quotes & spurious punctuation around Bengali letters
+    private val LEADING_SPECK_QUOTE_REGEX = Regex("(^|\\s)['`]+(?=[\u0980-\u09FF])")
+    private val TRAILING_SPECK_QUOTE_REGEX = Regex("([\u0980-\u09FF\u0964?!,])['`]+(?=\\s|$)")
+    private val INLINE_SPECK_DOT_COLON_BN_REGEX = Regex("([\u0980-\u09FF]{2,})[.:]+\\s*([\u0980-\u09FF])")
+    private val TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX = Regex("([\u0964?!])[.,:;]+")
+    private val TRAILING_COLON_SEMI_BN_LINE_REGEX = Regex("([\u0980-\u09FF])[:;]+$")
+    private val REPEATED_PUNCT_BURST_REGEX = Regex("[.:;]{2,}")
+    private val NUMBER_COLON_NOISE_REGEX = Regex("(^|\\s)[0-9\u09E6-\u09EF]+:[0-9\u09E6-\u09EF:]+(?=\\s|$)")
+
     /**
-     * Cleans common OCR artifacts, detached Bengali vowel signs, stray pipes, and shadow noise lines
-     * while preserving genuine book line breaks and paragraphs.
+     * Cleans common OCR artifacts, detached Bengali vowel signs, stray speck punctuation,
+     * ghost number bursts, and shadow noise lines while preserving genuine book line breaks.
      */
     fun postProcessOfflineText(raw: String, isBengaliMode: Boolean): String {
         val cleanedLines = raw
@@ -242,18 +324,31 @@ object BookLayoutFormatter {
                     current = DETACHED_BENGALI_SIGNS_REGEX.replace(current, "$1")
                     // Replace stray ASCII pipe after Bengali letters with Bengali Dari (।)
                     current = BENGALI_PIPE_END_REGEX.replace(current, "$1\u0964")
-                    // Fix stray '।' or punctuation spacing
-                    current = BENGALI_SPACE_BEFORE_PUNCT_REGEX.replace(current, "$1")
                     // Clean isolated Latin 'l' or 'I' or '|' flanked by Bengali + space at sentence end
                     current = current.replace(Regex("([\u0980-\u09FF])\\s+[|lI](\\s|$)"), "$1\u0964$2")
+                    // Remove speck apostrophes glued before/after Bengali words (e.g. 'ছিল, তাহার')
+                    current = LEADING_SPECK_QUOTE_REGEX.replace(current, "$1")
+                    current = TRAILING_SPECK_QUOTE_REGEX.replace(current, "$1")
+                    // Fix stray speck dots/colons injected between Bengali words (e.g. তাহার.মাথায়)
+                    current = INLINE_SPECK_DOT_COLON_BN_REGEX.replace(current, "$1 $2")
+                    // Remove punctuation bursts like .:.. or :;
+                    current = REPEATED_PUNCT_BURST_REGEX.replace(current, " ")
+                    // Remove ghost timestamp-like digit bursts on Bengali lines (e.g. ১১:০৫: or 1:১০)
+                    current = NUMBER_COLON_NOISE_REGEX.replace(current, " ")
+                    // Clean punctuation spacing and stray marks after Dari / ? / !
+                    current = TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX.replace(current, "$1")
+                    current = BENGALI_SPACE_BEFORE_PUNCT_REGEX.replace(current, "$1")
+                    current = TRAILING_COLON_SEMI_BN_LINE_REGEX.replace(current, "$1")
                     // Fix Bengali Dari followed immediately by next word with missing space
                     current = current.replace(Regex("\u0964([\u0980-\u09FFa-zA-Z0-9])"), "\u0964 $1")
+                    current = MULTI_SPACE_REGEX.replace(current, " ").trim()
+                    if (NOISE_ONLY_LINE_REGEX.matches(current)) return@mapNotNull null
                 } else {
                     // Clean common English spacing before punctuation
                     current = current.replace(Regex("\\s+([.,?!;:])"), "$1")
                 }
 
-                current.trim()
+                current.trim().takeIf { it.isNotEmpty() }
             }
 
         return cleanedLines
