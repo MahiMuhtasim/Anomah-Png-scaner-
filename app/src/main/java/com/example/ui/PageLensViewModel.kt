@@ -32,8 +32,8 @@ enum class AppTab {
 
 enum class HistoryFilter {
     ALL,
-    AI,
-    OFFLINE
+    BENGALI,
+    ENGLISH
 }
 
 enum class AiHelperAction {
@@ -53,8 +53,7 @@ sealed interface ScanUiState {
     data object Idle : ScanUiState
     data class Extracting(
         val mode: OcrMode,
-        val imagePath: String?,
-        val partialText: String = ""
+        val imagePath: String?
     ) : ScanUiState
 
     data class Result(
@@ -86,7 +85,7 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     private val database = PageLensDatabase.getInstance(application)
     private val scanRepository = ScanRepository(database.scanDao())
     private val prefsRepository = UserPreferencesRepository(application)
-    private val ocrEngine = TextRecognitionEngine()
+    private val ocrEngine = TextRecognitionEngine(application)
 
     val userPrefs: StateFlow<UserPrefs> = prefsRepository.userPrefs
         .stateIn(
@@ -111,8 +110,13 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     ) { scans, query, filter ->
         val modeFiltered = when (filter) {
             HistoryFilter.ALL -> scans
-            HistoryFilter.AI -> scans.filter { it.mode == OcrMode.AI_MULTILINGUAL.name }
-            HistoryFilter.OFFLINE -> scans.filter { it.mode == OcrMode.OFFLINE_ENGLISH.name }
+            HistoryFilter.BENGALI -> scans.filter {
+                val m = OcrMode.fromStored(it.mode)
+                m == OcrMode.OFFLINE_BENGALI || m == OcrMode.OFFLINE_BENGALI_MIXED
+            }
+            HistoryFilter.ENGLISH -> scans.filter {
+                OcrMode.fromStored(it.mode) == OcrMode.OFFLINE_ENGLISH
+            }
         }
         if (query.isBlank()) {
             modeFiltered
@@ -197,61 +201,16 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
             savedPath = ImageUtils.saveBitmapLocally(getApplication(), bitmap)
             _scanUiState.value = ScanUiState.Extracting(mode = mode, imagePath = savedPath)
 
-            when (mode) {
-                OcrMode.OFFLINE_ENGLISH -> {
-                    val extracted = ocrEngine.recognizeOffline(bitmap)
-                    handleExtractedResult(
-                        extractedText = extracted,
-                        mode = mode,
-                        imagePath = savedPath
-                    )
-                }
-
-                OcrMode.AI_MULTILINGUAL -> {
-                    ocrEngine.recognizeWithAiStream(bitmap).collect { event ->
-                        when (event) {
-                            OcrStreamEvent.Loading -> {
-                                _scanUiState.value = ScanUiState.Extracting(
-                                    mode = mode,
-                                    imagePath = savedPath
-                                )
-                            }
-
-                            is OcrStreamEvent.Streaming -> {
-                                _scanUiState.value = ScanUiState.Extracting(
-                                    mode = mode,
-                                    imagePath = savedPath,
-                                    partialText = event.partialText
-                                )
-                            }
-
-                            is OcrStreamEvent.Success -> {
-                                handleExtractedResult(
-                                    extractedText = event.fullText,
-                                    mode = mode,
-                                    imagePath = savedPath
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "OCR timed out", e)
-            val isBn = userPrefs.value.isBengaliUi
-            _scanUiState.value = ScanUiState.Error(
-                message = if (isBn) {
-                    "সময় বেশি লাগছে। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন, অথবা অফলাইন (EN) মোড ব্যবহার করুন।"
-                } else {
-                    "Request timed out. Check your connection and retry, or switch to Offline (EN) mode."
-                },
+            val extracted = ocrEngine.recognizeOffline(bitmap, mode)
+            handleExtractedResult(
+                extractedText = extracted,
                 mode = mode,
                 imagePath = savedPath
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Text recognition failed", e)
+            Log.e(TAG, "Offline text recognition failed", e)
             _scanUiState.value = ScanUiState.Error(
                 message = e.localizedMessage ?: "Text extraction failed.",
                 mode = mode,
@@ -335,14 +294,18 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     fun runAiHelper(action: AiHelperAction) {
         val current = _scanUiState.value as? ScanUiState.Result ?: return
         if (current.text.isBlank()) return
+        val isBn = userPrefs.value.isBengaliUi
         viewModelScope.launch {
             try {
                 val flow = when (action) {
                     AiHelperAction.SUMMARIZE -> ocrEngine.summarizeStream(
                         text = current.text,
-                        replyInBengali = userPrefs.value.isBengaliUi
+                        replyInBengali = isBn
                     )
-                    AiHelperAction.TRANSLATE -> ocrEngine.translateStream(current.text)
+                    AiHelperAction.TRANSLATE -> ocrEngine.translateStream(
+                        text = current.text,
+                        replyInBengali = isBn
+                    )
                 }
                 flow.collect { event ->
                     val latest = _scanUiState.value as? ScanUiState.Result ?: return@collect
@@ -354,22 +317,22 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
                     _scanUiState.value = latest.copy(aiHelperState = helperState)
                 }
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "AI helper timed out", e)
+                Log.e(TAG, "Online AI helper timed out", e)
                 val latest = _scanUiState.value as? ScanUiState.Result ?: return@launch
                 _scanUiState.value = latest.copy(
                     aiHelperState = AiHelperState.Error(
-                        if (userPrefs.value.isBengaliUi) "সময় বেশি লাগছে। আবার চেষ্টা করুন।"
-                        else "Timed out. Please try again."
+                        if (isBn) "সময় বেশি লাগছে। ইন্টারনেট পরীক্ষা করে আবার চেষ্টা করুন।"
+                        else "Timed out. Please check your internet connection and retry."
                     )
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "AI helper failed", e)
+                Log.e(TAG, "Online AI helper failed", e)
                 val latest = _scanUiState.value as? ScanUiState.Result ?: return@launch
                 _scanUiState.value = latest.copy(
                     aiHelperState = AiHelperState.Error(
-                        e.localizedMessage ?: "AI processing failed."
+                        e.localizedMessage ?: "Online AI processing failed."
                     )
                 )
             }
@@ -382,7 +345,7 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openSavedScan(record: ScanRecord) {
-        val mode = runCatching { OcrMode.valueOf(record.mode) }.getOrDefault(OcrMode.AI_MULTILINGUAL)
+        val mode = OcrMode.fromStored(record.mode)
         _scanUiState.value = ScanUiState.Result(
             recordId = record.id,
             title = record.title,

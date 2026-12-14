@@ -1,14 +1,15 @@
-# PageLens — Book Text Scanner (OCR)
+# PageLens — 100% Offline Book Text Scanner
 
-PageLens is an Android Jetpack Compose application that scans printed book pages using CameraX or the Android Photo Picker, extracts text for instant copy-paste and editing, and stores scan history locally on-device.
+PageLens is an Android Jetpack Compose application that scans printed Bengali and English book pages **100% offline** using CameraX or the Android Photo Picker, preserves book-faithful line & paragraph formatting for instant copy-paste, and includes optional online AI tools for summarization and translation.
 
 ## Features
-- **Live Camera Scanner (CameraX)** with tap-to-focus, torch toggle, and zero-permission Photo Picker import.
-- **Hybrid OCR Engine**:
-  - **AI (বাংলা + EN)**: Powered by Firebase AI Logic (`gemini-4-hydrogen` with `gemini-3.5-flash-lite` fallback) for accurate Bengali, English, and mixed-script book text extraction, summarization, and translation.
-  - **Offline (EN)**: Powered by on-device Google ML Kit Text Recognition for instant offline English scanning.
-- **Copy, Select & Edit**: One-tap full copy, long-press partial text selection, inline editing, Share sheet integration, and on-device Text-to-Speech.
-- **Local Library**: Room database storage with search and mode filters.
+- **100% Offline Book Scanning** (No internet or API keys required):
+  - **বাংলা + EN (`ben+eng`)**: On-device Tesseract OCR with contrast enhancement for mixed Bengali & English pages.
+  - **শুধু বাংলা (`ben`)**: On-device Tesseract OCR tuned for Bengali books.
+  - **ইংরেজি (`English`)**: On-device Google ML Kit Text Recognition with custom book-layout formatting (preserves line breaks, paragraph gaps, indentation, and multi-column reading order).
+- **Copy, Select, Edit & Listen**: One-tap Copy All, long-press partial text selection, inline editor, Share sheet, and on-device Text-to-Speech.
+- **Online AI Helpers (Optional)**: Summarize and Translate (`BN ↔ EN`) via Firebase AI Logic when internet and Firebase config are available.
+- **Local Library**: Room database storage with search and language filters.
 
 ## Building an APK
 
@@ -16,10 +17,6 @@ PageLens is an Android Jetpack Compose application that scans printed book pages
 Open the **Settings** menu and choose **Generate APK / AAB** to export an installable APK directly.
 
 ### Via GitHub Actions
-Push this repository to GitHub. The `.github/workflows/build-apk.yml` workflow automatically runs `./gradlew assembleDebug` and attaches `PageLens-debug-apk` (`app-debug.apk`) under the **Actions** tab.
-
-### Locally
-```bash
-./gradlew assembleDebug
-```
-The generated APK will be located at `app/build/outputs/apk/debug/app-debug.apk`.
+Push this repository to GitHub. The `.github/workflows/build-apk.yml` workflow builds `app-debug.apk` automatically under the **Actions** tab.
+- Offline Bengali & English scanning works out of the box with zero configuration.
+- To also enable online **Summarize** & **Translate** in GitHub builds, add your `app/google-services.json` contents as a GitHub Actions Secret named `GOOGLE_SERVICES_JSON`.

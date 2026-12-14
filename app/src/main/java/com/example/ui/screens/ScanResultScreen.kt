@@ -190,11 +190,7 @@ fun ScanResultScreen(
                 // Mode badge
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = if (result.mode == OcrMode.AI_MULTILINGUAL) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    }
+                    color = MaterialTheme.colorScheme.tertiaryContainer
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -202,17 +198,19 @@ fun ScanResultScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = if (result.mode == OcrMode.AI_MULTILINGUAL) {
-                                Icons.Rounded.AutoAwesome
-                            } else {
-                                Icons.Rounded.OfflineBolt
-                            },
+                            imageVector = Icons.Rounded.OfflineBolt,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (result.mode == OcrMode.AI_MULTILINGUAL) "AI"
-                            else if (isBengaliUi) "অফলাইন" else "Offline",
+                            text = when (result.mode) {
+                                OcrMode.OFFLINE_BENGALI_MIXED ->
+                                    if (isBengaliUi) "বাংলা+EN" else "BN+EN"
+                                OcrMode.OFFLINE_BENGALI ->
+                                    if (isBengaliUi) "বাংলা" else "Bangla"
+                                OcrMode.OFFLINE_ENGLISH ->
+                                    if (isBengaliUi) "ইংরেজি" else "English"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold
                         )

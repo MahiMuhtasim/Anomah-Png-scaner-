@@ -7,19 +7,24 @@
     <string name="nav_saved_bn">সংরক্ষিত</string>
     <string name="nav_saved_en">Saved</string>
 
-    <!-- OCR Modes -->
-    <string name="mode_ai_bn">AI (বাংলা + EN)</string>
-    <string name="mode_ai_en">AI (Bangla + EN)</string>
-    <string name="mode_offline_bn">অফলাইন (EN)</string>
-    <string name="mode_offline_en">Offline (EN)</string>
-    <string name="mode_ai_hint_bn">বাংলা, ইংরেজি ও যুক্তাক্ষর নিখুঁতভাবে স্ক্যান করে (ইন্টারনেট প্রয়োজন)</string>
-    <string name="mode_ai_hint_en">Extracts Bangla, English &amp; complex book text accurately (Internet needed)</string>
-    <string name="mode_offline_hint_bn">ইন্টারনেট ছাড়াই ইংরেজি বইয়ের লেখা সাথে সাথে স্ক্যান করে</string>
-    <string name="mode_offline_hint_en">100% offline instant extraction for English &amp; Latin books</string>
+    <!-- 100% Offline OCR Modes -->
+    <string name="mode_bn_en_bn">বাংলা + EN</string>
+    <string name="mode_bn_en_en">BN + EN</string>
+    <string name="mode_bn_only_bn">শুধু বাংলা</string>
+    <string name="mode_bn_only_en">Bangla</string>
+    <string name="mode_en_only_bn">ইংরেজি</string>
+    <string name="mode_en_only_en">English</string>
+
+    <string name="mode_bn_en_hint_bn">১০০% অফলাইন • বাংলা ও ইংরেজি মিশ্র বইয়ের পাতা স্ক্যান করে</string>
+    <string name="mode_bn_en_hint_en">100% Offline • Scans mixed Bengali &amp; English book pages</string>
+    <string name="mode_bn_only_hint_bn">১০০% অফলাইন • শুধু বাংলা বইয়ের যুক্তাক্ষর ও লাইন স্ক্যান করে</string>
+    <string name="mode_bn_only_hint_en">100% Offline • Optimized for pure Bengali book pages</string>
+    <string name="mode_en_only_hint_bn">১০০% অফলাইন • বইয়ের লাইন ও প্যারাগ্রাফ সাজিয়ে ইংরেজি স্ক্যান করে</string>
+    <string name="mode_en_only_hint_en">100% Offline • Preserves English book lines &amp; paragraphs</string>
 
     <!-- Camera & Capture -->
-    <string name="camera_guide_bn">বইয়ের পাতা ফ্রেমের ভেতরে রাখুন</string>
-    <string name="camera_guide_en">Align the book page inside the frame</string>
+    <string name="camera_guide_bn">বইয়ের পাতা সোজা করে ফ্রেমের ভেতরে রাখুন</string>
+    <string name="camera_guide_en">Hold the book page steady inside the frame</string>
     <string name="capture_cd_bn">ছবি তুলুন</string>
     <string name="capture_cd_en">Capture page</string>
     <string name="gallery_bn">গ্যালারি</string>
@@ -28,22 +33,22 @@
     <string name="flash_cd_en">Toggle torch</string>
     <string name="camera_perm_title_bn">বই স্ক্যান করতে ক্যামেরা অনুমতি দিন</string>
     <string name="camera_perm_title_en">Allow Camera Access to Scan Books</string>
-    <string name="camera_perm_desc_bn">ক্যামেরা দিয়ে বইয়ের পাতার ছবি তুলে সাথে সাথে টেক্সট কপি করুন। অথবা ক্যামেরা ছাড়াই গ্যালারি থেকে ছবি বেছে নিন।</string>
-    <string name="camera_perm_desc_en">Point your camera at any book page to extract editable, copyable text—or pick an image directly from your gallery.</string>
+    <string name="camera_perm_desc_bn">ক্যামেরা দিয়ে বইয়ের পাতার ছবি তুলে সাথে সাথে অফলাইনে বাংলা ও ইংরেজি টেক্সট কপি করুন—অথবা গ্যালারি থেকে ছবি বেছে নিন।</string>
+    <string name="camera_perm_desc_en">Point your camera at any Bengali or English book page to extract formatted text offline—or pick a photo from your gallery.</string>
     <string name="allow_camera_bn">ক্যামেরা চালু করুন</string>
     <string name="allow_camera_en">Enable Camera</string>
     <string name="pick_photo_bn">গ্যালারি থেকে ছবি নিন</string>
     <string name="pick_photo_en">Pick Photo from Gallery</string>
 
     <!-- Processing & Errors -->
-    <string name="extracting_ai_bn">AI দিয়ে বইয়ের লেখা পড়া হচ্ছে…</string>
-    <string name="extracting_ai_en">Reading book text with AI…</string>
-    <string name="extracting_offline_bn">অফলাইনে লেখা স্ক্যান হচ্ছে…</string>
-    <string name="extracting_offline_en">Scanning text offline…</string>
-    <string name="no_text_found_bn">ছবিতে কোনো স্পষ্ট লেখা পাওয়া যায়নি। আরেকটু পরিষ্কার আলোয় ছবি তুলে চেষ্টা করুন।</string>
-    <string name="no_text_found_en">No clear text detected. Try capturing with better lighting and focus.</string>
-    <string name="offline_bangla_tip_bn">টিপস: বাংলা বইয়ের জন্য উপরের \"AI (বাংলা + EN)\" মোড বেছে নিন।</string>
-    <string name="offline_bangla_tip_en">Tip: Switch to \"AI (Bangla + EN)\" above for Bengali script.</string>
+    <string name="extracting_bn_en_bn">অফলাইনে বাংলা ও ইংরেজি লেখা পড়া হচ্ছে…</string>
+    <string name="extracting_bn_en_en">Reading Bengali &amp; English text offline…</string>
+    <string name="extracting_bn_only_bn">অফলাইনে বাংলা লেখা পড়া হচ্ছে…</string>
+    <string name="extracting_bn_only_en">Reading Bengali text offline…</string>
+    <string name="extracting_en_only_bn">অফলাইনে ইংরেজি লেখা সাজিয়ে নেওয়া হচ্ছে…</string>
+    <string name="extracting_en_only_en">Formatting English book text offline…</string>
+    <string name="no_text_found_bn">ছবিতে স্পষ্ট কোনো লেখা পাওয়া যায়নি। বইয়ের পাতা সোজা রেখে পর্যাপ্ত আলোয় ছবি তুলে চেষ্টা করুন।</string>
+    <string name="no_text_found_en">No clear text detected. Try holding the page flat with bright lighting.</string>
 
     <!-- Result Editor & Copy Actions -->
     <string name="result_title_bn">স্ক্যান করা টেক্সট</string>
@@ -62,16 +67,12 @@
     <string name="edit_mode_en">Edit</string>
     <string name="select_mode_bn">সিলেক্ট ও কপি</string>
     <string name="select_mode_en">Select &amp; Copy</string>
-    <string name="save_bn">সংরক্ষণ</string>
-    <string name="save_en">Save</string>
-    <string name="saved_toast_bn">সংরক্ষিত তালিকায় যোগ হয়েছে</string>
-    <string name="saved_toast_en">Saved to library</string>
-    <string name="summarize_bn">সারাংশ</string>
-    <string name="summarize_en">Summarize</string>
-    <string name="translate_bn">অনুবাদ (BN↔EN)</string>
-    <string name="translate_en">Translate (BN↔EN)</string>
-    <string name="ai_transforming_bn">AI কাজ করছে…</string>
-    <string name="ai_transforming_en">Processing with AI…</string>
+    <string name="summarize_bn">সারাংশ (অনলাইন)</string>
+    <string name="summarize_en">Summarize (Online)</string>
+    <string name="translate_bn">অনুবাদ (অনলাইন)</string>
+    <string name="translate_en">Translate (Online)</string>
+    <string name="ai_transforming_bn">অনলাইন AI কাজ করছে…</string>
+    <string name="ai_transforming_en">Processing with Online AI…</string>
     <string name="scan_title_hint_bn">বই বা পৃষ্ঠার শিরোনাম (ঐচ্ছিক)</string>
     <string name="scan_title_hint_en">Book or page title (optional)</string>
     <string name="select_tip_bn">নির্দিষ্ট অংশ কপি করতে লেখার ওপর ট্যাপ করে ধরে রাখুন</string>

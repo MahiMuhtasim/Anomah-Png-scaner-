@@ -4,8 +4,18 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 enum class OcrMode {
-    AI_MULTILINGUAL,
-    OFFLINE_ENGLISH
+    OFFLINE_BENGALI_MIXED,
+    OFFLINE_BENGALI,
+    OFFLINE_ENGLISH;
+
+    companion object {
+        fun fromStored(value: String?): OcrMode = when (value) {
+            OFFLINE_BENGALI_MIXED.name, "AI_MULTILINGUAL" -> OFFLINE_BENGALI_MIXED
+            OFFLINE_BENGALI.name -> OFFLINE_BENGALI
+            OFFLINE_ENGLISH.name -> OFFLINE_ENGLISH
+            else -> OFFLINE_BENGALI_MIXED
+        }
+    }
 }
 
 @Entity(tableName = "scan_records")

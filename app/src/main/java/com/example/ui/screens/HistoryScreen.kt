@@ -186,27 +186,10 @@ fun HistoryScreen(
                 modifier = Modifier.testTag("filter_all_chip")
             )
             FilterChip(
-                selected = activeFilter == HistoryFilter.AI,
-                onClick = { onFilterChange(HistoryFilter.AI) },
-                label = { Text("AI") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                modifier = Modifier.testTag("filter_ai_chip")
-            )
-            FilterChip(
-                selected = activeFilter == HistoryFilter.OFFLINE,
-                onClick = { onFilterChange(HistoryFilter.OFFLINE) },
+                selected = activeFilter == HistoryFilter.BENGALI,
+                onClick = { onFilterChange(HistoryFilter.BENGALI) },
                 label = {
-                    Text(
-                        stringResource(
-                            if (isBengaliUi) R.string.mode_offline_bn else R.string.mode_offline_en
-                        )
-                    )
+                    Text(if (isBengaliUi) "বাংলা / মিশ্র" else "Bangla / Mixed")
                 },
                 leadingIcon = {
                     Icon(
@@ -215,7 +198,22 @@ fun HistoryScreen(
                         modifier = Modifier.size(16.dp)
                     )
                 },
-                modifier = Modifier.testTag("filter_offline_chip")
+                modifier = Modifier.testTag("filter_bengali_chip")
+            )
+            FilterChip(
+                selected = activeFilter == HistoryFilter.ENGLISH,
+                onClick = { onFilterChange(HistoryFilter.ENGLISH) },
+                label = {
+                    Text(stringResource(if (isBengaliUi) R.string.mode_en_only_bn else R.string.mode_en_only_en))
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.OfflineBolt,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                modifier = Modifier.testTag("filter_english_chip")
             )
         }
 
@@ -311,7 +309,7 @@ private fun SavedScanCard(
     onCopy: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val isAi = record.mode == OcrMode.AI_MULTILINGUAL.name
+    val parsedMode = OcrMode.fromStored(record.mode)
     val timeAgo = DateUtils.getRelativeTimeSpanString(
         record.createdAt,
         System.currentTimeMillis(),
@@ -367,11 +365,14 @@ private fun SavedScanCard(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isAi) MaterialTheme.colorScheme.secondaryContainer
-                            else MaterialTheme.colorScheme.tertiaryContainer
+                            color = MaterialTheme.colorScheme.tertiaryContainer
                         ) {
                             Text(
-                                text = if (isAi) "AI" else if (isBengaliUi) "অফলাইন" else "Offline",
+                                text = when (parsedMode) {
+                                    OcrMode.OFFLINE_BENGALI_MIXED -> if (isBengaliUi) "বাংলা+EN" else "BN+EN"
+                                    OcrMode.OFFLINE_BENGALI -> if (isBengaliUi) "বাংলা" else "Bangla"
+                                    OcrMode.OFFLINE_ENGLISH -> if (isBengaliUi) "ইংরেজি" else "English"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)

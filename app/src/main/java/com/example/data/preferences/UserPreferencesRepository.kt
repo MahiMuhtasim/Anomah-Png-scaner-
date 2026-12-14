@@ -15,7 +15,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 data class UserPrefs(
     val isBengaliUi: Boolean = true,
-    val preferredMode: OcrMode = OcrMode.AI_MULTILINGUAL
+    val preferredMode: OcrMode = OcrMode.OFFLINE_BENGALI_MIXED
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -26,10 +26,7 @@ class UserPreferencesRepository(private val context: Context) {
 
     val userPrefs: Flow<UserPrefs> = context.dataStore.data.map { prefs ->
         val isBn = prefs[Keys.IS_BENGALI_UI] ?: true
-        val modeName = prefs[Keys.PREFERRED_MODE]
-        val mode = runCatching {
-            if (modeName != null) OcrMode.valueOf(modeName) else OcrMode.AI_MULTILINGUAL
-        }.getOrDefault(OcrMode.AI_MULTILINGUAL)
+        val mode = OcrMode.fromStored(prefs[Keys.PREFERRED_MODE])
         UserPrefs(isBengaliUi = isBn, preferredMode = mode)
     }
 

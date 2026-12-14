@@ -63,6 +63,9 @@ android {
     compose = true
     buildConfig = true
   }
+  androidResources {
+    noCompress += "traineddata"
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -109,6 +112,7 @@ dependencies {
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   implementation(libs.mlkit.text.recognition)
+  implementation(libs.tesseract4android)
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 

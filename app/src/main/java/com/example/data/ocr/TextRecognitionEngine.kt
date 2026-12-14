@@ -1,15 +1,17 @@
 package com.example.data.ocr
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.data.local.OcrMode
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import com.google.mlkit.vision.common.InputImage
@@ -32,7 +34,7 @@ sealed interface OcrStreamEvent {
     data class Success(val fullText: String) : OcrStreamEvent
 }
 
-class TextRecognitionEngine {
+class TextRecognitionEngine(private val context: Context) {
     companion object {
         private const val TAG = "TextRecognitionEngine"
         private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -53,25 +55,11 @@ class TextRecognitionEngine {
         )
     }
 
-    private fun createOcrModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-            },
-            systemInstruction = content {
-                text(
-                    "You are a precision book and document OCR transcriber. " +
-                        "Extract ALL visible text from the image accurately, preserving original language " +
-                        "(Bengali/বাংলা, English, or mixed scripts), natural paragraph breaks, " +
-                        "and punctuation. Do NOT add commentary, markdown fences, headers, or explanations—" +
-                        "output ONLY the exact transcribed text. If no readable text exists in the image, " +
-                        "output exactly: NO_TEXT_FOUND"
-                )
-            }
-        )
+    private val tesseractOcr by lazy { OfflineTesseractOcr(context.applicationContext) }
+
+    private val offlineLatinRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
 
     private fun createTextToolModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
@@ -83,24 +71,12 @@ class TextRecognitionEngine {
             }
         )
 
-    private val primaryOcrModel by lazy {
-        createOcrModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
-    }
-
-    private val fallbackOcrModel by lazy {
-        createOcrModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
-    }
-
     private val primaryToolModel by lazy {
         createTextToolModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
     }
 
     private val fallbackToolModel by lazy {
         createTextToolModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
-    }
-
-    private val offlineRecognizer by lazy {
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -139,18 +115,22 @@ class TextRecognitionEngine {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
-    suspend fun recognizeOffline(bitmap: Bitmap): String {
+    suspend fun recognizeOffline(bitmap: Bitmap, mode: OcrMode): String {
+        return when (mode) {
+            OcrMode.OFFLINE_ENGLISH -> recognizeEnglishFormatted(bitmap)
+            OcrMode.OFFLINE_BENGALI -> tesseractOcr.recognize(bitmap, "ben")
+            OcrMode.OFFLINE_BENGALI_MIXED -> tesseractOcr.recognize(bitmap, "ben+eng")
+        }
+    }
+
+    private suspend fun recognizeEnglishFormatted(bitmap: Bitmap): String {
         val inputImage = InputImage.fromBitmap(bitmap, 0)
         return suspendCancellableCoroutine { continuation ->
-            offlineRecognizer.process(inputImage)
+            offlineLatinRecognizer.process(inputImage)
                 .addOnSuccessListener { visionText ->
-                    val cleaned = visionText.textBlocks
-                        .joinToString("\n\n") { block ->
-                            block.lines.joinToString(" ") { it.text.trim() }
-                        }
-                        .trim()
+                    val formatted = BookLayoutFormatter.formatMlKitBookLayout(visionText)
                     if (continuation.isActive) {
-                        continuation.resume(cleaned)
+                        continuation.resume(formatted)
                     }
                 }
                 .addOnFailureListener { exception ->
@@ -161,33 +141,24 @@ class TextRecognitionEngine {
         }
     }
 
-    fun recognizeWithAiStream(bitmap: Bitmap): Flow<OcrStreamEvent> = flow {
-        emit(OcrStreamEvent.Loading)
-        val prompt = content {
-            image(bitmap)
-            text(
-                "Transcribe all text from this book page exactly as written, preserving Bengali and English characters and clean paragraph breaks."
+    private fun ensureFirebaseAvailable(replyInBengali: Boolean) {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            throw IllegalStateException(
+                if (replyInBengali) {
+                    "অনলাইন সারাংশ ও অনুবাদের জন্য Firebase কনফিগারেশন প্রয়োজন। তবে অফলাইন স্ক্যানিং ও কপি-পেস্ট সম্পূর্ণ সচল আছে!"
+                } else {
+                    "Online Summarize & Translate require Firebase configuration in this build. Offline scanning and copy-paste remain fully functional!"
+                }
             )
         }
-        val fullText = runWithFallback(primaryOcrModel, fallbackOcrModel) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    val current = buffer.toString()
-                    if (current.trim() != "NO_TEXT_FOUND") {
-                        emit(OcrStreamEvent.Streaming(current))
-                    }
-                }
-            }
-            buffer.toString().trim()
-        }
-        emit(OcrStreamEvent.Success(if (fullText == "NO_TEXT_FOUND") "" else fullText))
     }
 
     fun summarizeStream(text: String, replyInBengali: Boolean): Flow<OcrStreamEvent> = flow {
         emit(OcrStreamEvent.Loading)
+        ensureFirebaseAvailable(replyInBengali)
         val instruction = if (replyInBengali) {
             "নিচের বইয়ের অংশটির মূল ভাব ৩-৫টি সহজ বাংলা বুলেট পয়েন্টে সংক্ষেপে লিখো:\n\n$text"
         } else {
@@ -207,8 +178,9 @@ class TextRecognitionEngine {
         emit(OcrStreamEvent.Success(result))
     }
 
-    fun translateStream(text: String): Flow<OcrStreamEvent> = flow {
+    fun translateStream(text: String, replyInBengali: Boolean): Flow<OcrStreamEvent> = flow {
         emit(OcrStreamEvent.Loading)
+        ensureFirebaseAvailable(replyInBengali)
         val hasBengali = text.any { it in '\u0980'..'\u09FF' }
         val instruction = if (hasBengali) {
             "Translate the following Bengali text naturally and accurately into clear English. Output only the translation:\n\n$text"

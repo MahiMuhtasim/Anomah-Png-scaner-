@@ -14,6 +14,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +24,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
@@ -149,13 +148,12 @@ fun ScannerScreen(
             )
         }
 
-        // Top HUD Controls (Mode Switcher, Torch, Language Toggle) when Camera is active
         if (hasCameraPermission) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -163,7 +161,6 @@ fun ScannerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Torch button
                     IconButton(
                         onClick = { torchEnabled = !torchEnabled },
                         colors = IconButtonDefaults.iconButtonColors(
@@ -182,15 +179,30 @@ fun ScannerScreen(
                         )
                     }
 
-                    // Mode Switcher Pill
-                    OcrModePillSelector(
-                        isBengaliUi = isBengaliUi,
-                        ocrMode = ocrMode,
-                        onSelectMode = onSelectMode,
-                        darkOverlay = true
-                    )
+                    // 100% Offline Badge
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.90f),
+                        contentColor = Color.White
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OfflineBolt,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isBengaliUi) "১০০% অফলাইন স্ক্যানার" else "100% Offline Scanner",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
 
-                    // Language Toggle
                     Surface(
                         onClick = onToggleLanguage,
                         shape = CircleShape,
@@ -220,6 +232,15 @@ fun ScannerScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
+                OcrModePillSelector(
+                    isBengaliUi = isBengaliUi,
+                    ocrMode = ocrMode,
+                    onSelectMode = onSelectMode,
+                    darkOverlay = true
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
                 Surface(
                     shape = CircleShape,
                     color = Color.Black.copy(alpha = 0.48f),
@@ -227,12 +248,13 @@ fun ScannerScreen(
                 ) {
                     Text(
                         text = stringResource(
-                            if (isBengaliUi) {
-                                if (ocrMode == OcrMode.AI_MULTILINGUAL) R.string.mode_ai_hint_bn
-                                else R.string.mode_offline_hint_bn
-                            } else {
-                                if (ocrMode == OcrMode.AI_MULTILINGUAL) R.string.mode_ai_hint_en
-                                else R.string.mode_offline_hint_en
+                            when (ocrMode) {
+                                OcrMode.OFFLINE_BENGALI_MIXED ->
+                                    if (isBengaliUi) R.string.mode_bn_en_hint_bn else R.string.mode_bn_en_hint_en
+                                OcrMode.OFFLINE_BENGALI ->
+                                    if (isBengaliUi) R.string.mode_bn_only_hint_bn else R.string.mode_bn_only_hint_en
+                                OcrMode.OFFLINE_ENGLISH ->
+                                    if (isBengaliUi) R.string.mode_en_only_hint_bn else R.string.mode_en_only_hint_en
                             }
                         ),
                         style = MaterialTheme.typography.bodySmall,
@@ -278,7 +300,6 @@ fun ScannerScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Gallery Picker Button
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
@@ -317,7 +338,6 @@ fun ScannerScreen(
                         )
                     }
 
-                    // Primary Shutter Button
                     Box(
                         modifier = Modifier
                             .size(80.dp)
@@ -356,7 +376,6 @@ fun ScannerScreen(
                         }
                     }
 
-                    // Latest Scan Quick Open Thumbnail
                     if (latestScan != null) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -403,7 +422,7 @@ fun ScannerScreen(
             }
         }
 
-        // Extracting Progress Overlay (shows live streaming text!)
+        // Extracting Progress Overlay
         AnimatedVisibility(
             visible = scanUiState is ScanUiState.Extracting,
             enter = fadeIn(),
@@ -415,7 +434,7 @@ fun ScannerScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.78f))
+                        .background(Color.Black.copy(alpha = 0.74f))
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -425,7 +444,7 @@ fun ScannerScreen(
                         tonalElevation = 6.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 480.dp)
+                            .widthIn(max = 420.dp)
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
@@ -433,39 +452,23 @@ fun ScannerScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.secondary,
+                                color = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(38.dp)
                             )
                             Text(
                                 text = stringResource(
-                                    if (isBengaliUi) {
-                                        if (extracting.mode == OcrMode.AI_MULTILINGUAL) R.string.extracting_ai_bn
-                                        else R.string.extracting_offline_bn
-                                    } else {
-                                        if (extracting.mode == OcrMode.AI_MULTILINGUAL) R.string.extracting_ai_en
-                                        else R.string.extracting_offline_en
+                                    when (extracting.mode) {
+                                        OcrMode.OFFLINE_BENGALI_MIXED ->
+                                            if (isBengaliUi) R.string.extracting_bn_en_bn else R.string.extracting_bn_en_en
+                                        OcrMode.OFFLINE_BENGALI ->
+                                            if (isBengaliUi) R.string.extracting_bn_only_bn else R.string.extracting_bn_only_en
+                                        OcrMode.OFFLINE_ENGLISH ->
+                                            if (isBengaliUi) R.string.extracting_en_only_bn else R.string.extracting_en_only_en
                                     }
                                 ),
                                 style = MaterialTheme.typography.titleMedium,
                                 textAlign = TextAlign.Center
                             )
-                            if (extracting.partialText.isNotBlank()) {
-                                Surface(
-                                    shape = MaterialTheme.shapes.medium,
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(max = 180.dp)
-                                ) {
-                                    Text(
-                                        text = extracting.partialText,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(12.dp)
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -474,21 +477,9 @@ fun ScannerScreen(
 
         // Empty Text Detected / Error Dialog Overlay
         val errorMessage = when (scanUiState) {
-            is ScanUiState.EmptyDetected -> {
-                val base = stringResource(
-                    if (isBengaliUi) R.string.no_text_found_bn else R.string.no_text_found_en
-                )
-                if (scanUiState.mode == OcrMode.OFFLINE_ENGLISH) {
-                    "$base\n\n${
-                        stringResource(
-                            if (isBengaliUi) R.string.offline_bangla_tip_bn
-                            else R.string.offline_bangla_tip_en
-                        )
-                    }"
-                } else {
-                    base
-                }
-            }
+            is ScanUiState.EmptyDetected -> stringResource(
+                if (isBengaliUi) R.string.no_text_found_bn else R.string.no_text_found_en
+            )
             is ScanUiState.Error -> scanUiState.message
             else -> null
         }
@@ -569,27 +560,35 @@ private fun OcrModePillSelector(
         color = containerColor
     ) {
         Row(
-            modifier = Modifier.padding(4.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ModeChipItem(
-                selected = ocrMode == OcrMode.AI_MULTILINGUAL,
-                label = stringResource(if (isBengaliUi) R.string.mode_ai_bn else R.string.mode_ai_en),
-                icon = Icons.Rounded.AutoAwesome,
+                selected = ocrMode == OcrMode.OFFLINE_BENGALI_MIXED,
+                label = stringResource(if (isBengaliUi) R.string.mode_bn_en_bn else R.string.mode_bn_en_en),
+                selectedColor = MaterialTheme.colorScheme.tertiary,
+                darkOverlay = darkOverlay,
+                onClick = { onSelectMode(OcrMode.OFFLINE_BENGALI_MIXED) },
+                modifier = Modifier.testTag("mode_bn_en_chip")
+            )
+            ModeChipItem(
+                selected = ocrMode == OcrMode.OFFLINE_BENGALI,
+                label = stringResource(if (isBengaliUi) R.string.mode_bn_only_bn else R.string.mode_bn_only_en),
                 selectedColor = MaterialTheme.colorScheme.secondary,
                 darkOverlay = darkOverlay,
-                onClick = { onSelectMode(OcrMode.AI_MULTILINGUAL) },
-                modifier = Modifier.testTag("mode_ai_chip")
+                onClick = { onSelectMode(OcrMode.OFFLINE_BENGALI) },
+                modifier = Modifier.testTag("mode_bn_only_chip")
             )
             ModeChipItem(
                 selected = ocrMode == OcrMode.OFFLINE_ENGLISH,
-                label = stringResource(if (isBengaliUi) R.string.mode_offline_bn else R.string.mode_offline_en),
-                icon = Icons.Rounded.OfflineBolt,
-                selectedColor = MaterialTheme.colorScheme.tertiary,
+                label = stringResource(if (isBengaliUi) R.string.mode_en_only_bn else R.string.mode_en_only_en),
+                selectedColor = MaterialTheme.colorScheme.primary,
                 darkOverlay = darkOverlay,
                 onClick = { onSelectMode(OcrMode.OFFLINE_ENGLISH) },
-                modifier = Modifier.testTag("mode_offline_chip")
+                modifier = Modifier.testTag("mode_en_only_chip")
             )
         }
     }
@@ -599,7 +598,6 @@ private fun OcrModePillSelector(
 private fun ModeChipItem(
     selected: Boolean,
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
     selectedColor: Color,
     darkOverlay: Boolean,
     onClick: () -> Unit,
@@ -617,18 +615,12 @@ private fun ModeChipItem(
         shape = CircleShape,
         color = bgColor,
         contentColor = contentColor,
-        modifier = modifier.height(40.dp)
+        modifier = modifier.height(38.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Box(
+            modifier = Modifier.padding(horizontal = 13.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
