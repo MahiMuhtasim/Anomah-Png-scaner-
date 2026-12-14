@@ -229,6 +229,40 @@ fun buildEditorialOutputAnnotatedString(
         }
     }
 
+    // Highlight chapter/section headings and notice banners
+    val sectionHeadingRegex = Regex(
+        "^(?:অধ্যায়|অধ্যায়|পরিচ্ছেদ|অনুশীলনী|শব্দার্থ|সারমর্ম|মূলভাব|কবি\\s*পরিচিতি|লেখক\\s*পরিচিতি|বিজ্ঞপ্তি|Chapter|Unit|Lesson|Exercise|Glossary|Summary|NOTICE)[^\\n]{0,50}$",
+        setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE)
+    )
+    sectionHeadingRegex.findAll(text).forEach { match ->
+        if (match.range.first > 0) {
+            addStyle(
+                style = SpanStyle(
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor
+                ),
+                start = match.range.first,
+                end = match.range.last + 1
+            )
+        }
+    }
+
+    // Highlight structured study, science, letter, and Q&A prefix labels (e.g. "প্রশ্ন:", "সংজ্ঞা:", "সূত্র:", "বিষয়:")
+    val structuredLabelRegex = Regex(
+        "^(?:প্রশ্ন|প্রঃ|প্র\\.|উত্তর|উঃ|উ\\.|সমাধান|সৃজনশীল\\s*প্রশ্ন|উদ্দীপক|সংজ্ঞা|সূত্র|মূলসূত্র|উপপাদ্য|প্রমাণ|দেওয়া\\s*আছে|দেওয়া\\s*আছে|মনে\\s*করি|উদাহরণ|ব্যাখ্যা|সিদ্ধান্ত|ফলাফল|পর্যবেক্ষণ|বি\\.\\s*দ্র\\.|বিশেষ\\s*দ্রষ্টব্য|নোট|লক্ষণীয়|লক্ষণীয়|সতর্কতা|বিষয়|বিষয়|তারিখ|বরাবর|সংযুক্তি|অনুলিপি|Question|Q\\.|Ans\\.|Answer|Solution|Definition|Formula|Theorem|Proof|Example|Explanation|Observation|Result|Conclusion|Note|Tip|Subject|Date)\\s*[0-9\u09E6-\u09EF]*\\s*[:ঃ.\\-–]*",
+        setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE)
+    )
+    structuredLabelRegex.findAll(text).forEach { match ->
+        addStyle(
+            style = SpanStyle(
+                color = accentColor,
+                fontWeight = FontWeight.SemiBold
+            ),
+            start = match.range.first,
+            end = match.range.last + 1
+        )
+    }
+
     val pageMarkerRegex = Regex("^--- (?:পাতা|Page) \\d+ ---$", RegexOption.MULTILINE)
     pageMarkerRegex.findAll(text).forEach { match ->
         addStyle(
@@ -243,19 +277,17 @@ fun buildEditorialOutputAnnotatedString(
         )
     }
 
-    // Subtle emphasis on quoted Bengali Dari / colon attribution markers if needed — keep body crisp
-    val authorLineRegex = Regex("^(?:লেখক|মুহম্মদ|ড\\.|প্রফেসর)[^\\n]{2,40}$", RegexOption.MULTILINE)
+    // Subtle emphasis on author byline / quote attribution
+    val authorLineRegex = Regex("^(?:লেখক|কবি|মুহম্মদ|ড\\.|অধ্যাপক|—\\s*[\u0980-\u09FFA-Za-z])[^\\n]{2,45}$", RegexOption.MULTILINE)
     authorLineRegex.findAll(text).forEach { match ->
-        if (match.range.first in 1..90) {
-            addStyle(
-                style = SpanStyle(
-                    color = mutedColor,
-                    fontWeight = FontWeight.Medium
-                ),
-                start = match.range.first,
-                end = match.range.last + 1
-            )
-        }
+        addStyle(
+            style = SpanStyle(
+                color = mutedColor,
+                fontWeight = FontWeight.Medium
+            ),
+            start = match.range.first,
+            end = match.range.last + 1
+        )
     }
 }
 

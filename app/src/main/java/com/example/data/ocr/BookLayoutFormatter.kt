@@ -562,7 +562,7 @@ object BookLayoutFormatter {
     private val CORRUPT_OCR_SYMBOLS_REGEX = Regex("[©®™¢¤§¶†‡_]+")
     private val BORDER_LINE_PIPE_NOISE_REGEX = Regex("(?:^|\\s)[—–-]*_+[\\s|]*|(?:^|\\s)\\|+(?=\\s|$)|\\s+[—–-]+$")
     private val DANGLING_MATH_SYMBOL_BN_REGEX = Regex(
-        "(?:(?<![0-9\u09E6-\u09EFA-Za-z)]\\s?)[=<>]+|[=<>]+(?!\\s?[0-9\u09E6-\u09EFA-Za-z(]))"
+        "(?:(?<![0-9\u09E6-\u09EF\u0980-\u09FFA-Za-z)]\\s?)=+|=+(?!\\s?[0-9\u09E6-\u09EF\u0980-\u09FFA-Za-z(])|(?<![0-9\u09E6-\u09EFA-Za-z)]\\s?)[<>]+|[<>]+(?!\\s?[0-9\u09E6-\u09EFA-Za-z(]))"
     )
     private val TRAILING_ORPHAN_DEGREE_REGEX = Regex("(?<=[\u0964?!.]\\s)[0-9]{1,2}°$")
     private val STRAY_LEADING_LINE_PUNCT_REGEX = Regex("^[:;,=<>’‘'`~|\\\\/]+\\s*")
@@ -575,7 +575,7 @@ object BookLayoutFormatter {
     private val INLINE_SPECK_TIGHT_COLON_BN_REGEX = Regex("([\u0980-\u09FF]{2,}):(?=[\u0980-\u09FF])")
     private val MID_LINE_SPECK_COLON_BN_REGEX = Regex("(?<=\\s)([\u0980-\u09FF]{2,}):\\s+(?=[\u0980-\u09FF])")
     private val TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX = Regex("([\u0964?!])[.,:;]+")
-    private val TRAILING_COLON_SEMI_BN_LINE_REGEX = Regex("([\u0980-\u09FF])[:;]+$")
+    private val TRAILING_COLON_SEMI_BN_LINE_REGEX = Regex("([\u0980-\u09FF])(?:;+|(?<!হলো|হল|যথা|যেমন|নিম্নরূপ|আছে|হয়|হয়):+)$")
     private val REPEATED_PUNCT_BURST_REGEX = Regex("[.:;]{2,}")
     private val NUMBER_COLON_NOISE_REGEX = Regex("(^|\\s)[0-9\u09E6-\u09EF]+:[0-9\u09E6-\u09EF:]+(?=\\s|$)")
 

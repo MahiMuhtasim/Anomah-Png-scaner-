@@ -31,10 +31,42 @@ object BengaliOfflineDictionary {
     // Standalone "এঁ" misread from "ঐ" (e.g. "এঁ দ্রবণ" -> "ঐ দ্রবণ") without touching "এঁকে"/"এঁটো"
     private val STANDALONE_EN_TO_OI_REGEX = Regex("(?<![\u0980-\u09FF])\u098F\u0981(?![\u0980-\u09FF])")
 
-    // Degree symbol misread as '০' and glued directly to temperature unit (e.g. "২৫০সেলসিয়াস" -> "২৫° সেলসিয়াস")
+    // Degree symbol misread as '০' and glued directly or spaced before temperature unit
+    // Only targets [1-9][1-9]০ so boiling/round values like ১০০ or ২০০ remain untouched.
     private val JAMMED_DEGREE_TEMP_REGEX = Regex(
-        "([0-9\u09E6-\u09EF]{1,3})\u09E6(সেলসিয়াস|সেলসিয়াস|ফারেনহাইট|কেলভিন)"
+        "([0-9\u09E6-\u09EF]{0,2}[1-9\u09E7-\u09EF])\u09E6\\s*(সেলসিয়াস|সেলসিয়াস|ফারেনহাইট|কেলভিন)"
     )
+
+    // Spaced ASCII degree + unit like "25 ° C" -> "25° C"
+    private val SPACED_DEGREE_SYMBOL_REGEX = Regex("([0-9\u09E6-\u09EF])\\s+°\\s*([CFcf]|সে\\.?|ফা\\.?|সেলসিয়াস|সেলসিয়াস)")
+
+    private val SCIENCE_CONTEXT_CUE_REGEX = Regex(
+        "(?:দ্রবণ|দ্রব\\b|দ্রাবক|দ্রবণীয়তা|দ্রবণীয়তা|তাপমাত্রা|সেলসিয়াস|সেলসিয়াস|ফারেনহাইট|কেলভিন|অ্যাসিড|এসিড|ক্ষার|বিক্রিয়া|বিক্রিয়া|রাসায়নিক|রাসায়নিক|অণু|পরমাণু|সমীকরণ|সংজ্ঞা|সূত্র|উপপাদ্য|ঘনত্ব|ভোল্ট|ওহম|ত্বরণ|ভগ্নাংশ|pH|H2O|CO2|NaCl|HCl|H2SO4|cm2|cm3|solution|solute|solvent|temperature|celsius|equation|formula|theorem)",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val CHEMICAL_FORMULA_MAP = listOf(
+        Regex("\\bH2SO4\\b") to "H₂SO₄",
+        Regex("\\bH2CO3\\b") to "H₂CO₃",
+        Regex("\\bCaCO3\\b") to "CaCO₃",
+        Regex("\\bNa2CO3\\b") to "Na₂CO₃",
+        Regex("\\bC6H12O6\\b") to "C₆H₁₂O₆",
+        Regex("\\bHNO3\\b") to "HNO₃",
+        Regex("\\bNH3\\b") to "NH₃",
+        Regex("\\bCH4\\b") to "CH₄",
+        Regex("\\bH2O\\b") to "H₂O",
+        Regex("\\bCO2\\b") to "CO₂",
+        Regex("\\bSO2\\b") to "SO₂",
+        Regex("\\bNO2\\b") to "NO₂",
+        Regex("\\bO2\\b") to "O₂",
+        Regex("\\bN2\\b") to "N₂",
+        Regex("\\bH2\\b") to "H₂"
+    )
+
+    private val ALGEBRA_POWER2_REGEX = Regex("(\\b[a-zA-Z]|\\))\\^?2(?=\\s*(?:[+\\-=<>*/)]|$))")
+    private val ALGEBRA_POWER3_REGEX = Regex("(\\b[a-zA-Z]|\\))\\^?3(?=\\s*(?:[+\\-=<>*/)]|$))")
+    private val UNIT_POWER2_REGEX = Regex("\\b(cm|mm|km|m|ft)\\^?2\\b")
+    private val UNIT_POWER3_REGEX = Regex("\\b(cm|mm|km|m|ft)\\^?3\\b")
 
     // Word boundary safe token scanner (keeps surrounding punctuation intact)
     private val BENGALI_WORD_REGEX = Regex("[\u0980-\u09FF]+")
@@ -112,8 +144,30 @@ object BengaliOfflineDictionary {
         "পবত" to "পর্বত",
         "বিদ্যলয়" to "বিদ্যালয়",
 
+        // Exam, grammar & literary textbook broken conjuncts
+        "উদ্দিপক" to "উদ্দীপক",
+        "সৃজনশিল" to "সৃজনশীল",
+        "বৈশিষ্ঠ্য" to "বৈশিষ্ট্য",
+        "বৈশিস্ট্য" to "বৈশিষ্ট্য",
+        "শব্দাথ" to "শব্দার্থ",
+        "তাৎপয" to "তাৎপর্য",
+        "অনুছ্ছেদ" to "অনুচ্ছেদ",
+        "কাযক্রম" to "কার্যক্রম",
+        "পযায়ে" to "পর্যায়ে",
+        "পযায়" to "পর্যায়",
+        "উলেখ্য" to "উল্লেখ্য",
+        "উল্যেখ্য" to "উল্লেখ্য",
+        "পাথক্য" to "পার্থক্য",
+        "সংজা" to "সংজ্ঞা",
+        "ব্যাখা" to "ব্যাখ্যা",
+        "পরীক্ষন" to "পরীক্ষণ",
+        "অধ্যায" to "অধ্যায়",
+        "পরিছেদ" to "পরিচ্ছেদ",
+        "প্রমান" to "প্রমাণ",
+
         // Science textbook broken terms (ত্র->এ, lost ূ/ণ/ক/র্)
         "দ্রবীভত" to "দ্রবীভূত",
+        "দ্রবীভুত" to "দ্রবীভূত",
         "দ্রবীয়তা" to "দ্রবণীয়তা",
         "দ্রবীয়তা" to "দ্রবণীয়তা",
         "অসম্পৃত" to "অসম্পৃক্ত",
@@ -124,6 +178,7 @@ object BengaliOfflineDictionary {
         "সূএ" to "সূত্র",
         "মাএা" to "মাত্রা",
         "তাপমাএা" to "তাপমাত্রা",
+        "তাপমাএ" to "তাপমাত্রা",
         "তাপমাএায়" to "তাপমাত্রায়",
         "তাপমাএায়" to "তাপমাত্রায়",
         "পাএ" to "পাত্র",
@@ -133,14 +188,34 @@ object BengaliOfflineDictionary {
         "রাসায়নীক" to "রাসায়নিক",
         "রাসায়নীক" to "রাসায়নিক",
         "বৈজ্ঞানীক" to "বৈজ্ঞানিক",
+        "উদাগরণ" to "উদাহরণ",
+        "বিগ্ৰিয়া" to "বিক্রিয়া",
 
         // Common accidentally fused two-word pairs from tight book kerning
         "দেখিতেপায়" to "দেখিতে পায়",
-        "তাহারটাক" to "তাহার টাক"
+        "তাহারটাক" to "তাহার টাক",
+        "সঠিকউত্তর" to "সঠিক উত্তর"
+    )
+
+    // Additional context-sensitive corrections applied ONLY on science/math pages
+    private val SCIENCE_CONTEXT_CORRECTIONS: Map<String, String> = mapOf(
+        "লবন" to "লবণ",
+        "নবণ" to "লবণ",
+        "দ্রবীয়" to "দ্রবণীয়",
+        "দ্রবীয়" to "দ্রবণীয়",
+        "এসিটিক" to "অ্যাসিটিক",
+        "গুকোজ" to "গ্লুকোজ",
+        "পটাশিয়ম" to "পটাশিয়াম"
     )
 
     private val NORMALIZED_CORRECTIONS: Map<String, String> by lazy {
         NON_WORD_CORRECTIONS.entries.associate { (k, v) ->
+            normalizeForm(k) to normalizeForm(v)
+        }
+    }
+
+    private val NORMALIZED_SCIENCE_CORRECTIONS: Map<String, String> by lazy {
+        SCIENCE_CONTEXT_CORRECTIONS.entries.associate { (k, v) ->
             normalizeForm(k) to normalizeForm(v)
         }
     }
@@ -156,7 +231,13 @@ object BengaliOfflineDictionary {
         return text
     }
 
-    fun correctLine(line: String): String {
+    fun detectScienceMathContext(fullText: String): Boolean {
+        val matches = SCIENCE_CONTEXT_CUE_REGEX.findAll(fullText).take(3).count()
+        return matches >= 2 ||
+            (matches == 1 && fullText.any { it == '=' || it == '+' || it == '°' || it == '→' })
+    }
+
+    fun correctLine(line: String, isScienceMathContext: Boolean = detectScienceMathContext(line)): String {
         if (line.isBlank()) return line
 
         var text = normalizeForm(line)
@@ -166,10 +247,23 @@ object BengaliOfflineDictionary {
         text = INVALID_AA_YAPHALA_REGEX.replace(text, "\u0985\u09CD\u09AF")
         text = STANDALONE_EN_TO_OI_REGEX.replace(text, "\u0990")
         text = JAMMED_DEGREE_TEMP_REGEX.replace(text, "$1° $2")
+        text = SPACED_DEGREE_SYMBOL_REGEX.replace(text, "$1°$2")
+
+        if (isScienceMathContext) {
+            for ((regex, replacement) in CHEMICAL_FORMULA_MAP) {
+                text = regex.replace(text, replacement)
+            }
+            text = UNIT_POWER2_REGEX.replace(text, "$1²")
+            text = UNIT_POWER3_REGEX.replace(text, "$1³")
+            text = ALGEBRA_POWER2_REGEX.replace(text, "$1²")
+            text = ALGEBRA_POWER3_REGEX.replace(text, "$1³")
+        }
 
         return BENGALI_WORD_REGEX.replace(text) { match ->
             val word = match.value
-            NORMALIZED_CORRECTIONS[word] ?: word
+            NORMALIZED_CORRECTIONS[word]
+                ?: (if (isScienceMathContext) NORMALIZED_SCIENCE_CORRECTIONS[word] else null)
+                ?: word
         }
     }
 }

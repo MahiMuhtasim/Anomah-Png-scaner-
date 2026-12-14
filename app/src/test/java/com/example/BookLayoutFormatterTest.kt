@@ -384,5 +384,70 @@ class BookLayoutFormatterTest {
         assertFalse("Mid-line hallucination 'SEALS' should be stripped:\n$formatted", formatted.contains("SEALS"))
         assertFalse("Isolated diagram label 'KE' should be stripped:\n$formatted", formatted.contains("KE"))
     }
+
+    @Test
+    fun formatsScienceDefinitionsFormulasAndEquationsCleanly() {
+        val scienceLines = listOf(
+            OcrLineBox("সংজ্ঞা: কোনো নির্দিষ্ট তাপমাত্রায় ১০০ গ্রাম দ্রাবকে কোনো দ্রবের সম্পৃক্ত", left = 100, top = 80, right = 940, bottom = 110),
+            OcrLineBox("দ্রবণ তৈরি করতে যত গ্রাম দ্রব প্রয়োজন হয় তাকে দ্রবণীয়তা বলে।", left = 100, top = 120, right = 820, bottom = 150),
+            OcrLineBox("সূত্র: মোট দ্রবণের ভর নির্ণয়ের নিয়ম নিচে দেওয়া হলো:", left = 100, top = 180, right = 740, bottom = 210),
+            OcrLineBox("দ্রবণ = দ্রব + দ্রাবক", left = 240, top = 230, right = 540, bottom = 260),
+            OcrLineBox("উদাহরণ: ২৫° সেলসিয়াস তাপমাত্রায় ১০০ গ্রাম পানিতে ৩৬ গ্রাম লবণ দ্রবীভূত", left = 100, top = 290, right = 950, bottom = 320),
+            OcrLineBox("হয়।", left = 100, top = 330, right = 180, bottom = 360)
+        )
+
+        val formatted = BookLayoutFormatter.formatStructuredBookLines(
+            lines = scienceLines,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+
+        assertTrue("Definition should unwrap cleanly:\n$formatted", formatted.contains("সম্পৃক্ত দ্রবণ তৈরি"))
+        assertTrue("Formula should be separated from equation:\n$formatted", formatted.contains("দেওয়া হলো:\n\nদ্রবণ = দ্রব + দ্রাবক"))
+        assertTrue("Example block should unwrap cleanly:\n$formatted", formatted.contains("লবণ দ্রবীভূত হয়\u0964"))
+    }
+
+    @Test
+    fun formatsExamMcqAndLetterAndTocLayoutsProfessionally() {
+        // 1. Exam MCQ
+        val mcqLines = listOf(
+            OcrLineBox("১। নিচের কোনটি তরল-তরল দ্রবণের উদাহরণ হিসেবে বিবেচিত", left = 100, top = 80, right = 940, bottom = 110),
+            OcrLineBox("হয়?", left = 100, top = 120, right = 170, bottom = 150),
+            OcrLineBox("ক. লবণ ও পানি", left = 100, top = 165, right = 340, bottom = 195),
+            OcrLineBox("খ. ভিনেগার ও পানি", left = 100, top = 205, right = 360, bottom = 235),
+            OcrLineBox("গ. চিনি ও পানি", left = 100, top = 245, right = 330, bottom = 275),
+            OcrLineBox("ঘ. বালি ও পানি", left = 100, top = 285, right = 340, bottom = 315)
+        )
+        val mcqOut = BookLayoutFormatter.formatStructuredBookLines(mcqLines, unwrapParagraphs = true, isBengaliMode = true)
+        assertTrue("MCQ question should unwrap:\n$mcqOut", mcqOut.contains("বিবেচিত হয়?"))
+        assertTrue("MCQ options should stay on separate lines:\n$mcqOut", mcqOut.contains("খ. ভিনেগার ও পানি\nগ. চিনি ও পানি"))
+
+        // 2. Formal Letter
+        val letterLines = listOf(
+            OcrLineBox("তারিখ: ১৪ ডিসেম্বর ২০২৬", left = 100, top = 60, right = 380, bottom = 90),
+            OcrLineBox("বরাবর", left = 100, top = 105, right = 210, bottom = 135),
+            OcrLineBox("প্রধান শিক্ষক", left = 100, top = 145, right = 300, bottom = 175),
+            OcrLineBox("বিষয়: তিন দিনের ছুটির জন্য আবেদন।", left = 100, top = 195, right = 540, bottom = 225),
+            OcrLineBox("জনাব,", left = 100, top = 245, right = 200, bottom = 275),
+            OcrLineBox("বিনীত নিবেদন এই যে, আমি আপনার বিদ্যালয়ের অষ্টম শ্রেণির একজন", left = 100, top = 290, right = 940, bottom = 320),
+            OcrLineBox("নিয়মিত শিক্ষার্থী।", left = 100, top = 330, right = 340, bottom = 360),
+            OcrLineBox("বিনীত", left = 100, top = 390, right = 200, bottom = 420)
+        )
+        val letterOut = BookLayoutFormatter.formatStructuredBookLines(letterLines, unwrapParagraphs = true, isBengaliMode = true)
+        assertTrue("Letter header lines should stay distinct:\n$letterOut", letterOut.contains("বরাবর") && letterOut.contains("প্রধান শিক্ষক"))
+        assertTrue("Letter body should unwrap cleanly:\n$letterOut", letterOut.contains("একজন নিয়মিত শিক্ষার্থী\u0964"))
+
+        // 3. Table of Contents
+        val tocLines = listOf(
+            OcrLineBox("সূচিপত্র", left = 400, top = 50, right = 560, bottom = 85),
+            OcrLineBox("সততার পুরস্কার ........ ১২", left = 100, top = 110, right = 900, bottom = 140),
+            OcrLineBox("মিনু ............ ২৪", left = 100, top = 150, right = 900, bottom = 180),
+            OcrLineBox("নীল নদ আর পিরামিডের দেশ ..... ৩৮", left = 100, top = 190, right = 900, bottom = 220)
+        )
+        val tocOut = BookLayoutFormatter.formatStructuredBookLines(tocLines, unwrapParagraphs = true, isBengaliMode = true)
+        assertTrue("TOC should clean dot leaders cleanly:\n$tocOut", tocOut.contains("সততার পুরস্কার — ১২"))
+        assertTrue("TOC entries should stay 1 per line:\n$tocOut", tocOut.contains("মিনু — ২৪\nনীল নদ আর পিরামিডের দেশ — ৩৮"))
+    }
 }
 
