@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.NoteAdd
@@ -108,6 +109,7 @@ fun ScannerScreen(
     onToggleLanguage: () -> Unit,
     onCapturedBitmap: (Bitmap) -> Unit,
     onPickedPhotoUri: (Uri) -> Unit,
+    onPickedPhotoUris: (List<Uri>) -> Unit = { uris -> uris.firstOrNull()?.let(onPickedPhotoUri) },
     onOpenLatestScan: (ScanRecord) -> Unit,
     onDismissErrorOrEmpty: () -> Unit,
     onShowMessage: (String) -> Unit,
@@ -135,6 +137,14 @@ fun ScannerScreen(
     ) { uri ->
         if (uri != null) {
             onPickedPhotoUri(uri)
+        }
+    }
+
+    val batchPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(10)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onPickedPhotoUris(uris)
         }
     }
 
@@ -191,6 +201,11 @@ fun ScannerScreen(
                 },
                 onPickPhoto = {
                     photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onPickBatchPhotos = {
+                    batchPickerLauncher.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
@@ -445,7 +460,7 @@ fun ScannerScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 420.dp),
+                        .widthIn(max = 460.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -459,12 +474,12 @@ fun ScannerScreen(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             }
-                            .padding(8.dp)
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
                             .testTag("gallery_picker_button")
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(50.dp)
+                                .size(48.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(Color.White.copy(alpha = 0.14f))
                                 .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp)),
@@ -476,13 +491,53 @@ fun ScannerScreen(
                                     if (isBengaliUi) R.string.gallery_bn else R.string.gallery_en
                                 ),
                                 tint = Color.White,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(5.dp))
                         Text(
                             text = stringResource(
                                 if (isBengaliUi) R.string.gallery_bn else R.string.gallery_en
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.90f)
+                        )
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = !isExtracting) {
+                                interactionNonce++
+                                batchPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                            .testTag("batch_gallery_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CollectionsBookmark,
+                                contentDescription = stringResource(
+                                    if (isBengaliUi) R.string.batch_pick_bn else R.string.batch_pick_en
+                                ),
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            text = stringResource(
+                                if (isBengaliUi) R.string.batch_scan_bn else R.string.batch_scan_en
                             ),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.90f)
@@ -639,6 +694,19 @@ fun ScannerScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 textAlign = TextAlign.Center
                             )
+                            if (extracting.totalPages > 1) {
+                                Text(
+                                    text = stringResource(
+                                        if (isBengaliUi) R.string.extracting_page_progress_bn else R.string.extracting_page_progress_en,
+                                        extracting.currentPage,
+                                        extracting.totalPages
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }
@@ -820,6 +888,7 @@ private fun CameraPermissionFallbackContent(
     onToggleLanguage: () -> Unit,
     onRequestCamera: () -> Unit,
     onPickPhoto: () -> Unit,
+    onPickBatchPhotos: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -967,6 +1036,26 @@ private fun CameraPermissionFallbackContent(
             Text(
                 text = stringResource(
                     if (isBengaliUi) R.string.pick_photo_bn else R.string.pick_photo_en
+                ),
+                style = MaterialTheme.typography.titleSmall
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        OutlinedButton(
+            onClick = onPickBatchPhotos,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 420.dp)
+                .height(52.dp)
+                .testTag("batch_gallery_fallback_button")
+        ) {
+            Icon(imageVector = Icons.Rounded.CollectionsBookmark, contentDescription = null)
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = stringResource(
+                    if (isBengaliUi) R.string.batch_pick_bn else R.string.batch_pick_en
                 ),
                 style = MaterialTheme.typography.titleSmall
             )

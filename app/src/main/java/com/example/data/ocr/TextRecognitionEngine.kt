@@ -144,8 +144,40 @@ class TextRecognitionEngine(private val context: Context) {
                 contrastStrength = contrastStrength,
                 autoDeskew = autoDeskew,
                 unwrapParagraphs = unwrapParagraphs,
-                twoColumnMode = twoColumnMode
+                twoColumnMode = twoColumnMode,
+                latinRefiner = { preparedBmp -> extractMlKitLatinLines(preparedBmp) }
             )
+        }
+    }
+
+    private suspend fun extractMlKitLatinLines(bitmap: Bitmap): List<OcrLineBox> {
+        val inputImage = InputImage.fromBitmap(bitmap, 0)
+        return suspendCancellableCoroutine { continuation ->
+            offlineLatinRecognizer.process(inputImage)
+                .addOnSuccessListener { visionText ->
+                    val boxes = visionText.textBlocks.flatMap { block ->
+                        val blockLines = block.lines.filter { it.text.isNotBlank() }
+                        blockLines.mapIndexedNotNull { idx, line ->
+                            val rect = line.boundingBox ?: return@mapIndexedNotNull null
+                            OcrLineBox(
+                                text = line.text.trim(),
+                                left = rect.left,
+                                top = rect.top,
+                                right = rect.right,
+                                bottom = rect.bottom,
+                                paraBreakAfter = idx == blockLines.lastIndex
+                            )
+                        }
+                    }
+                    if (continuation.isActive) {
+                        continuation.resume(boxes)
+                    }
+                }
+                .addOnFailureListener {
+                    if (continuation.isActive) {
+                        continuation.resume(emptyList())
+                    }
+                }
         }
     }
 
@@ -155,7 +187,34 @@ class TextRecognitionEngine(private val context: Context) {
         unwrapParagraphs: Boolean,
         twoColumnMode: Boolean
     ): String {
-        val working = if (autoDeskew) BookLayoutFormatter.deskewBookPage(bitmap) else bitmap
+        val deskewed = if (autoDeskew) BookLayoutFormatter.deskewBookPage(bitmap) else bitmap
+        val spineLeveled = if (autoDeskew) {
+            PageImagePreprocessor.dewarpBookSpineCurves(deskewed).also {
+                if (it !== deskewed && deskewed !== bitmap && !deskewed.isRecycled) {
+                    deskewed.recycle()
+                }
+            }
+        } else {
+            deskewed
+        }
+        val extractedFigures = PageFigureExtractor.extractAndSaveFigures(
+            context = context,
+            alignedBitmap = spineLeveled,
+            ocrMarginOffsetPx = 0
+        )
+        val detectedTables = PageFigureExtractor.detectTableGrids(
+            alignedBitmap = spineLeveled,
+            ocrMarginOffsetPx = 0
+        )
+        val working = PageFigureExtractor.createFigureMaskedCopy(
+            source = spineLeveled,
+            figureBoxes = extractedFigures,
+            marginOffsetPx = 0
+        )
+        if (spineLeveled !== bitmap && spineLeveled !== working && !spineLeveled.isRecycled) {
+            spineLeveled.recycle()
+        }
+        val extraFigureBoxes = extractedFigures.map { it.toOcrLineBox() }
         val inputImage = InputImage.fromBitmap(working, 0)
         return try {
             suspendCancellableCoroutine { continuation ->
@@ -164,7 +223,9 @@ class TextRecognitionEngine(private val context: Context) {
                         val formatted = BookLayoutFormatter.formatMlKitBookLayout(
                             visionText = visionText,
                             unwrapParagraphs = unwrapParagraphs,
-                            twoColumnMode = twoColumnMode
+                            twoColumnMode = twoColumnMode,
+                            extraFigureBoxes = extraFigureBoxes,
+                            detectedTables = detectedTables
                         )
                         if (continuation.isActive) {
                             continuation.resume(formatted)
@@ -179,6 +240,9 @@ class TextRecognitionEngine(private val context: Context) {
         } finally {
             if (working !== bitmap && !working.isRecycled) {
                 working.recycle()
+            }
+            if (deskewed !== bitmap && deskewed !== working && deskewed !== spineLeveled && !deskewed.isRecycled) {
+                deskewed.recycle()
             }
         }
     }

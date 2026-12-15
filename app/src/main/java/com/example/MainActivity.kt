@@ -125,9 +125,16 @@ fun PageLensApp(viewModel: PageLensViewModel = viewModel()) {
                 onAddPageGalleryUri = { uri ->
                     viewModel.addPageFromUri(activeResult.recordId, activeResult.title, uri)
                 },
+                onAddPagesGalleryUris = { uris ->
+                    viewModel.addPagesFromUris(activeResult.recordId, activeResult.title, uris)
+                },
                 onRunAiHelper = viewModel::runAiHelper,
                 onClearAiHelper = viewModel::clearAiHelper,
+                onRecordOutput = viewModel::recordNoteOutput,
+                onDeleteOutput = viewModel::deleteNoteOutput,
                 onDelete = viewModel::deleteScan,
+                onToggleFigureMode = viewModel::updateFigureMode,
+                onRemoveFigure = viewModel::removeFigureFromCurrentScan,
                 onClose = viewModel::closeScanResult,
                 onShowMessage = showMessage,
                 modifier = Modifier.padding(innerPadding)
@@ -307,6 +314,7 @@ fun PageLensApp(viewModel: PageLensViewModel = viewModel()) {
                                 onToggleLanguage = viewModel::toggleUiLanguage,
                                 onCapturedBitmap = viewModel::processCapturedBitmap,
                                 onPickedPhotoUri = viewModel::processImageUri,
+                                onPickedPhotoUris = viewModel::processMultipleImageUris,
                                 onOpenLatestScan = viewModel::openSavedScan,
                                 onDismissErrorOrEmpty = viewModel::closeScanResult,
                                 onShowMessage = showMessage

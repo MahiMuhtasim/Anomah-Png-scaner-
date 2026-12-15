@@ -3,4 +3,10 @@
     <cache-path
         name="exports"
         path="exports/" />
+    <files-path
+        name="outputs"
+        path="outputs/" />
+    <files-path
+        name="figures"
+        path="figures/" />
 </paths>

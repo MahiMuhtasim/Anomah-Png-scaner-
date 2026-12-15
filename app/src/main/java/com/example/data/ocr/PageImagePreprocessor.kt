@@ -20,6 +20,353 @@ object PageImagePreprocessor {
         val maskedTiles: BooleanArray
     )
 
+    data class TableGridRect(
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int,
+        val colBoundaries: List<Int>,
+        val rowBoundaries: List<Int>
+    ) {
+        val width: Int get() = (right - left).coerceAtLeast(1)
+        val height: Int get() = (bottom - top).coerceAtLeast(1)
+        val columnCount: Int get() = (colBoundaries.size - 1).coerceAtLeast(0)
+        val rowCount: Int get() = (rowBoundaries.size - 1).coerceAtLeast(0)
+    }
+
+    private data class RuleBand(
+        val startPos: Int, // y for H-rule, x for V-rule
+        val endPos: Int,
+        val spanStart: Int, // x0 for H-rule, y0 for V-rule
+        val spanEnd: Int
+    ) {
+        val center: Int get() = (startPos + endPos) / 2
+        val thickness: Int get() = (endPos - startPos + 1).coerceAtLeast(1)
+    }
+
+    /**
+     * Detects printed bordered tables / comparison grids (2, 3, 4+ columns) purely in Kotlin
+     * from crisp intersecting horizontal and vertical rule lines while ignoring dense illustrations
+     * or solid black fills.
+     */
+    fun detectBorderedTableGrids(
+        gray: IntArray,
+        width: Int,
+        height: Int
+    ): List<TableGridRect> {
+        if (width < 120 || height < 90 || gray.size < width * height) return emptyList()
+
+        val minHSpan = max(64, (width * 0.20f).roundToInt())
+        val minVSpan = max(40, (height * 0.055f).roundToInt())
+        val inkThresh = 160
+
+        // 1. Collect thin horizontal continuous dark runs
+        val rawHRules = mutableListOf<RuleBand>()
+        for (y in 0 until height) {
+            val rowOff = y * width
+            var x = 0
+            while (x < width) {
+                if (gray[rowOff + x] < inkThresh) {
+                    val startX = x
+                    var gap = 0
+                    var lastDarkX = x
+                    x++
+                    while (x < width) {
+                        if (gray[rowOff + x] < inkThresh) {
+                            lastDarkX = x
+                            gap = 0
+                        } else {
+                            gap++
+                            if (gap > 2) break
+                        }
+                        x++
+                    }
+                    if (lastDarkX - startX + 1 >= minHSpan) {
+                        rawHRules.add(RuleBand(y, y, startX, lastDarkX + 1))
+                    }
+                } else {
+                    x++
+                }
+            }
+        }
+
+        // Merge vertically adjacent scanlines belonging to the same horizontal rule (max 6px thick)
+        val hRules = mergeParallelRuleBands(rawHRules, maxPerpGap = 2, maxThickness = 7)
+        if (hRules.size < 2) return emptyList()
+
+        // 2. Collect thin vertical continuous dark runs
+        val rawVRules = mutableListOf<RuleBand>()
+        for (x in 0 until width) {
+            var y = 0
+            while (y < height) {
+                if (gray[y * width + x] < inkThresh) {
+                    val startY = y
+                    var gap = 0
+                    var lastDarkY = y
+                    y++
+                    while (y < height) {
+                        if (gray[y * width + x] < inkThresh) {
+                            lastDarkY = y
+                            gap = 0
+                        } else {
+                            gap++
+                            if (gap > 2) break
+                        }
+                        y++
+                    }
+                    if (lastDarkY - startY + 1 >= minVSpan) {
+                        rawVRules.add(RuleBand(x, x, startY, lastDarkY + 1))
+                    }
+                } else {
+                    y++
+                }
+            }
+        }
+
+        val vRules = mergeParallelRuleBands(rawVRules, maxPerpGap = 2, maxThickness = 7)
+        if (vRules.isEmpty()) return emptyList()
+
+        // 3. Build connected grid components between intersecting H and V rules
+        val hUsed = BooleanArray(hRules.size)
+        val vUsed = BooleanArray(vRules.size)
+        val grids = mutableListOf<TableGridRect>()
+        val intersectTol = 8
+
+        for (startH in hRules.indices) {
+            if (hUsed[startH]) continue
+            val hQueue = mutableListOf<Int>()
+            val vQueue = mutableListOf<Int>()
+            val hComp = mutableListOf<RuleBand>()
+            val vComp = mutableListOf<RuleBand>()
+
+            hUsed[startH] = true
+            hQueue.add(startH)
+
+            var hIdx = 0
+            var vIdx = 0
+            while (hIdx < hQueue.size || vIdx < vQueue.size) {
+                while (hIdx < hQueue.size) {
+                    val h = hRules[hQueue[hIdx++]]
+                    hComp.add(h)
+                    for (vi in vRules.indices) {
+                        if (vUsed[vi]) continue
+                        val v = vRules[vi]
+                        val xHit = v.center in (h.spanStart - intersectTol)..(h.spanEnd + intersectTol)
+                        val yHit = h.center in (v.spanStart - intersectTol)..(v.spanEnd + intersectTol)
+                        if (xHit && yHit) {
+                            vUsed[vi] = true
+                            vQueue.add(vi)
+                        }
+                    }
+                }
+                while (vIdx < vQueue.size) {
+                    val v = vRules[vQueue[vIdx++]]
+                    vComp.add(v)
+                    for (hi in hRules.indices) {
+                        if (hUsed[hi]) continue
+                        val h = hRules[hi]
+                        val xHit = v.center in (h.spanStart - intersectTol)..(h.spanEnd + intersectTol)
+                        val yHit = h.center in (v.spanStart - intersectTol)..(v.spanEnd + intersectTol)
+                        if (xHit && yHit) {
+                            hUsed[hi] = true
+                            hQueue.add(hi)
+                        }
+                    }
+                }
+            }
+
+            if (hComp.size < 2 || vComp.isEmpty()) continue
+
+            val boxLeft = min(hComp.minOf { it.spanStart }, vComp.minOf { it.startPos }).coerceIn(0, width - 1)
+            val boxRight = max(hComp.maxOf { it.spanEnd }, vComp.maxOf { it.endPos + 1 }).coerceIn(boxLeft + 1, width)
+            val boxTop = min(hComp.minOf { it.startPos }, vComp.minOf { it.spanStart }).coerceIn(0, height - 1)
+            val boxBottom = max(hComp.maxOf { it.endPos + 1 }, vComp.maxOf { it.spanEnd }).coerceIn(boxTop + 1, height)
+
+            val colBoundaries = clusterBoundaryPositions(
+                raw = listOf(boxLeft, boxRight) + vComp.map { it.center },
+                minGap = 24
+            )
+            val rowBoundaries = clusterBoundaryPositions(
+                raw = listOf(boxTop, boxBottom) + hComp.map { it.center },
+                minGap = 14
+            )
+
+            // Require at least 2 columns (left + divider + right) and at least 2 rows (top + divider + bottom)
+            if (colBoundaries.size >= 3 && rowBoundaries.size >= 3) {
+                val boxW = boxRight - boxLeft
+                val boxH = boxBottom - boxTop
+                if (boxW >= minHSpan && boxH >= minVSpan) {
+                    // Ensure interior contains readable ink density (not a solid black filled box)
+                    var darkSamples = 0
+                    var totalSamples = 0
+                    val stepY = max(1, boxH / 32)
+                    val stepX = max(1, boxW / 32)
+                    var sy = boxTop + 2
+                    while (sy < boxBottom - 2) {
+                        val rowOff = sy * width
+                        var sx = boxLeft + 2
+                        while (sx < boxRight - 2) {
+                            totalSamples++
+                            if (gray[rowOff + sx] < inkThresh) darkSamples++
+                            sx += stepX
+                        }
+                        sy += stepY
+                    }
+                    val fillRatio = if (totalSamples > 0) darkSamples.toFloat() / totalSamples.toFloat() else 0f
+                    if (fillRatio in 0.015f..0.52f) {
+                        grids.add(
+                            TableGridRect(
+                                left = boxLeft,
+                                top = boxTop,
+                                right = boxRight,
+                                bottom = boxBottom,
+                                colBoundaries = colBoundaries,
+                                rowBoundaries = rowBoundaries
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        return grids.sortedWith(compareBy<TableGridRect>({ it.top }, { it.left }))
+    }
+
+    private fun mergeParallelRuleBands(
+        raw: List<RuleBand>,
+        maxPerpGap: Int,
+        maxThickness: Int
+    ): List<RuleBand> {
+        if (raw.isEmpty()) return emptyList()
+        val sorted = raw.sortedWith(compareBy<RuleBand>({ it.startPos }, { it.spanStart }))
+        val merged = mutableListOf<RuleBand>()
+        for (band in sorted) {
+            var matchedIdx = -1
+            for (i in merged.indices.reversed()) {
+                val prev = merged[i]
+                if (band.startPos - prev.endPos > maxPerpGap) break
+                val overlapSpan = min(prev.spanEnd, band.spanEnd) - max(prev.spanStart, band.spanStart)
+                val minLen = min(prev.spanEnd - prev.spanStart, band.spanEnd - band.spanStart).coerceAtLeast(1)
+                if (overlapSpan.toFloat() / minLen.toFloat() >= 0.45f) {
+                    matchedIdx = i
+                    break
+                }
+            }
+            if (matchedIdx >= 0) {
+                val prev = merged[matchedIdx]
+                merged[matchedIdx] = RuleBand(
+                    startPos = prev.startPos,
+                    endPos = max(prev.endPos, band.endPos),
+                    spanStart = min(prev.spanStart, band.spanStart),
+                    spanEnd = max(prev.spanEnd, band.spanEnd)
+                )
+            } else {
+                merged.add(band)
+            }
+        }
+        return merged.filter { it.thickness <= maxThickness }
+    }
+
+    private fun clusterBoundaryPositions(raw: List<Int>, minGap: Int): List<Int> {
+        if (raw.isEmpty()) return emptyList()
+        val sorted = raw.sorted()
+        val result = mutableListOf<Int>()
+        var sum = sorted[0]
+        var count = 1
+        var anchor = sorted[0]
+        for (i in 1 until sorted.size) {
+            if (sorted[i] - anchor < minGap) {
+                sum += sorted[i]
+                count++
+            } else {
+                result.add((sum.toFloat() / count.toFloat()).roundToInt())
+                anchor = sorted[i]
+                sum = sorted[i]
+                count = 1
+            }
+        }
+        result.add((sum.toFloat() / count.toFloat()).roundToInt())
+        return result
+    }
+
+    /**
+     * Erases thin table border rule pixels directly inside detected [tables] before OCR runs
+     * so Tesseract reads cell words cleanly without `|`, `│`, `─`, or `_` noise, while sparing
+     * any glyph strokes that touch or cross a grid line.
+     */
+    fun eraseTableBorderLinesForOcr(
+        gray: IntArray,
+        width: Int,
+        height: Int,
+        tables: List<TableGridRect>
+    ) {
+        if (tables.isEmpty() || gray.size < width * height) return
+        val lineInkThresh = 175
+        val clearPaperThresh = 175
+
+        for (table in tables) {
+            val x0 = table.left.coerceIn(0, width - 1)
+            val x1 = table.right.coerceIn(x0 + 1, width)
+            val y0 = table.top.coerceIn(0, height - 1)
+            val y1 = table.bottom.coerceIn(y0 + 1, height)
+
+            // Erase thin horizontal grid lines (preserving perpendicular glyph strokes)
+            for (ry in table.rowBoundaries) {
+                val bandTop = (ry - 3).coerceAtLeast(0)
+                val bandBot = (ry + 3).coerceAtMost(height - 1)
+                for (x in x0 until x1) {
+                    var darkRunTop = -1
+                    var darkRunBot = -1
+                    for (y in bandTop..bandBot) {
+                        if (gray[y * width + x] < lineInkThresh) {
+                            if (darkRunTop < 0) darkRunTop = y
+                            darkRunBot = y
+                        }
+                    }
+                    if (darkRunTop >= 0 && (darkRunBot - darkRunTop + 1) <= 5) {
+                        val aboveY = darkRunTop - 2
+                        val belowY = darkRunBot + 2
+                        val aboveBright = aboveY < 0 || gray[aboveY * width + x] >= clearPaperThresh
+                        val belowBright = belowY >= height || gray[belowY * width + x] >= clearPaperThresh
+                        if (aboveBright && belowBright) {
+                            for (y in darkRunTop..darkRunBot) {
+                                gray[y * width + x] = 255
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Erase thin vertical grid lines (preserving characters passing near border)
+            for (cx in table.colBoundaries) {
+                val bandLeft = (cx - 3).coerceAtLeast(0)
+                val bandRight = (cx + 3).coerceAtMost(width - 1)
+                for (y in y0 until y1) {
+                    val rowOff = y * width
+                    var darkRunLeft = -1
+                    var darkRunRight = -1
+                    for (x in bandLeft..bandRight) {
+                        if (gray[rowOff + x] < lineInkThresh) {
+                            if (darkRunLeft < 0) darkRunLeft = x
+                            darkRunRight = x
+                        }
+                    }
+                    if (darkRunLeft >= 0 && (darkRunRight - darkRunLeft + 1) <= 5) {
+                        val leftX = darkRunLeft - 2
+                        val rightX = darkRunRight + 2
+                        val leftBright = leftX < 0 || gray[rowOff + leftX] >= clearPaperThresh
+                        val rightBright = rightX >= width || gray[rowOff + rightX] >= clearPaperThresh
+                        if (leftBright && rightBright) {
+                            for (x in darkRunLeft..darkRunRight) {
+                                gray[rowOff + x] = 255
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * Detects dense illustrations, shaded figures, bar charts, or dark diagram blocks so they
      * can be masked to white before OCR runs, while strictly sparing normal text paragraphs

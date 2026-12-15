@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import com.example.data.local.FigureDocumentParser
 import com.google.mlkit.vision.text.Text
 import kotlin.math.PI
 import kotlin.math.abs
@@ -42,23 +43,64 @@ object BookLayoutFormatter {
         contrastStrength: Float = 0.5f,
         autoDeskew: Boolean = true
     ): Bitmap {
-        val scaled = upscaleForOcrIfSmall(source)
-        val thresholded = enhanceBookPageAdaptive(scaled, contrastStrength = contrastStrength)
-        if (scaled !== source && !scaled.isRecycled) {
-            scaled.recycle()
+        val aligned = prepareGeometryAlignedPageForTesseract(source, autoDeskew)
+        val prepared = prepareThresholdedPageFromAligned(
+            alignedBitmap = aligned,
+            contrastStrength = contrastStrength
+        )
+        if (aligned !== source && !aligned.isRecycled) {
+            aligned.recycle()
         }
-        val straightened = if (autoDeskew) {
-            deskewBookPage(thresholded).also {
-                if (it !== thresholded && !thresholded.isRecycled) {
-                    thresholded.recycle()
+        return prepared
+    }
+
+    fun prepareGeometryAlignedPageForTesseract(
+        source: Bitmap,
+        autoDeskew: Boolean = true
+    ): Bitmap {
+        val scaled = upscaleForOcrIfSmall(source)
+        val deskewed = if (autoDeskew) {
+            deskewBookPage(scaled).also {
+                if (it !== scaled && scaled !== source && !scaled.isRecycled) {
+                    scaled.recycle()
                 }
             }
         } else {
-            thresholded
+            scaled
         }
-        val padded = addWhiteMargin(straightened, marginPx = 24)
-        if (straightened !== source && straightened !== padded && !straightened.isRecycled) {
-            straightened.recycle()
+        return if (autoDeskew) {
+            PageImagePreprocessor.dewarpBookSpineCurves(deskewed).also {
+                if (it !== deskewed && deskewed !== source && !deskewed.isRecycled) {
+                    deskewed.recycle()
+                }
+            }
+        } else {
+            deskewed
+        }
+    }
+
+    fun prepareThresholdedPageFromAligned(
+        alignedBitmap: Bitmap,
+        contrastStrength: Float = 0.5f,
+        extraMaskFigures: List<PageFigureExtractor.PositionedExtractedFigure> = emptyList(),
+        ocrMarginOffsetPx: Int = 24
+    ): Bitmap {
+        val maskedInput = PageFigureExtractor.createFigureMaskedCopy(
+            source = alignedBitmap,
+            figureBoxes = extraMaskFigures,
+            marginOffsetPx = ocrMarginOffsetPx
+        )
+        val thresholded = enhanceBookPageAdaptive(
+            source = maskedInput,
+            contrastStrength = contrastStrength,
+            applyDewarp = false
+        )
+        if (maskedInput !== alignedBitmap && !maskedInput.isRecycled) {
+            maskedInput.recycle()
+        }
+        val padded = addWhiteMargin(thresholded, marginPx = ocrMarginOffsetPx)
+        if (thresholded !== alignedBitmap && thresholded !== padded && !thresholded.isRecycled) {
+            thresholded.recycle()
         }
         return padded
     }
@@ -234,12 +276,17 @@ object BookLayoutFormatter {
      */
     fun enhanceBookPageAdaptive(
         source: Bitmap,
-        contrastStrength: Float = 0.5f
+        contrastStrength: Float = 0.5f,
+        applyDewarp: Boolean = true
     ): Bitmap {
-        val width = source.width
-        val height = source.height
+        val dewarped = if (applyDewarp) PageImagePreprocessor.dewarpBookSpineCurves(source) else source
+        val width = dewarped.width
+        val height = dewarped.height
         val totalPixels = width * height
-        if (width < 4 || height < 4) return source
+        if (width < 4 || height < 4) {
+            if (dewarped !== source && !dewarped.isRecycled) dewarped.recycle()
+            return source
+        }
 
         val strength = contrastStrength.coerceIn(0f, 1f)
         val highOffset = (8f + strength * 10f).roundToInt() // 8..18
@@ -248,14 +295,17 @@ object BookLayoutFormatter {
         val lowPct = (80f - strength * 12f).roundToInt()    // 80%..68%
 
         val pixels = IntArray(totalPixels)
-        val working = if (source.config == Bitmap.Config.ARGB_8888) {
-            source
+        val working = if (dewarped.config == Bitmap.Config.ARGB_8888) {
+            dewarped
         } else {
-            source.copy(Bitmap.Config.ARGB_8888, false)
+            dewarped.copy(Bitmap.Config.ARGB_8888, false)
         }
         working.getPixels(pixels, 0, width, 0, 0, width, height)
-        if (working !== source && !working.isRecycled) {
+        if (working !== dewarped && !working.isRecycled) {
             working.recycle()
+        }
+        if (dewarped !== source && !dewarped.isRecycled) {
+            dewarped.recycle()
         }
 
         // 1. Convert to luminance [0..255]
@@ -267,6 +317,13 @@ object BookLayoutFormatter {
             val b = c and 0xFF
             lum[i] = (299 * r + 587 * g + 114 * b) / 1000
         }
+
+        // 1b. Mask out dense graphs, charts, and illustrations to pure white (255) before OCR
+        PageImagePreprocessor.maskDenseDiagramsInPlace(lum, width, height)
+
+        // 1c. Detect physically bordered tables and erase thin border grid lines safely before OCR
+        val detectedTableGrids = PageImagePreprocessor.detectBorderedTableGrids(lum, width, height)
+        PageImagePreprocessor.eraseTableBorderLinesForOcr(lum, width, height, detectedTableGrids)
 
         // 2. Gentle 3x3 noise-taming smoothing (tames paper grain & JPEG speckles without blurring matra)
         val smooth = IntArray(totalPixels)
@@ -408,7 +465,9 @@ object BookLayoutFormatter {
     fun formatMlKitBookLayout(
         visionText: Text,
         unwrapParagraphs: Boolean = true,
-        twoColumnMode: Boolean = false
+        twoColumnMode: Boolean = false,
+        extraFigureBoxes: List<OcrLineBox> = emptyList(),
+        detectedTables: List<PageImagePreprocessor.TableGridRect> = emptyList()
     ): String {
         val rawLines = visionText.textBlocks
             .flatMap { block ->
@@ -424,13 +483,14 @@ object BookLayoutFormatter {
                         paraBreakAfter = idx == blockLines.lastIndex
                     )
                 }
-            }
+            } + extraFigureBoxes
         if (rawLines.isEmpty()) return ""
         return formatStructuredBookLines(
             lines = rawLines,
             unwrapParagraphs = unwrapParagraphs,
             twoColumnMode = twoColumnMode,
-            isBengaliMode = false
+            isBengaliMode = false,
+            detectedTables = detectedTables
         )
     }
 
@@ -440,13 +500,15 @@ object BookLayoutFormatter {
      * - 2-column gutter detection (left column top-to-bottom, then right column, keeping top spanning titles)
      * - Smart paragraph unwrapping (joins margin-wrapped lines within a paragraph; breaks only on genuine
      *   paragraph endings, vertical paragraph spacing, indentation, or headings)
+     * - Bordered & borderless N-column table reconstruction
      * - Optional exact book-line preservation when [unwrapParagraphs] is false
      */
     fun formatStructuredBookLines(
         lines: List<OcrLineBox>,
         unwrapParagraphs: Boolean = true,
         twoColumnMode: Boolean = false,
-        isBengaliMode: Boolean = true
+        isBengaliMode: Boolean = true,
+        detectedTables: List<PageImagePreprocessor.TableGridRect> = emptyList()
     ): String {
         val valid = lines.filter { it.text.isNotBlank() }
         if (valid.isEmpty()) return ""
@@ -454,20 +516,127 @@ object BookLayoutFormatter {
         val sortedHeights = valid.map { it.height }.sorted()
         val medianH = sortedHeights[sortedHeights.size / 2].toFloat().coerceAtLeast(14f)
 
-        val rawFormatted = if (twoColumnMode && valid.size >= 4) {
-            formatTwoColumnPage(valid, medianH, unwrapParagraphs, isBengaliMode)
+        val shouldUseTwoColumns = (twoColumnMode && valid.size >= 4) ||
+            (!twoColumnMode && detectAutoTwoColumnLayout(valid, medianH))
+
+        val rawFormatted = if (shouldUseTwoColumns) {
+            formatTwoColumnPage(valid, medianH, unwrapParagraphs, isBengaliMode, detectedTables)
         } else {
-            formatSingleColumnLines(valid, medianH, unwrapParagraphs, isBengaliMode)
+            formatSingleColumnLines(valid, medianH, unwrapParagraphs, isBengaliMode, detectedTables)
         }
 
         return postProcessOfflineText(rawFormatted, isBengaliMode = isBengaliMode)
+    }
+
+    /**
+     * Automatically distinguishes true 2-column book/magazine prose (independent left/right columns)
+     * from 2-column comparison tables, TOCs, or 2-up MCQ option sheets.
+     */
+    internal fun detectAutoTwoColumnLayout(allLines: List<OcrLineBox>, medianH: Float): Boolean {
+        val lines = allLines.filterNot { FigureDocumentParser.isStandaloneFigureToken(it.text) }
+        if (lines.size < 8) return false
+        val minLeft = lines.minOf { it.left }
+        val maxRight = lines.maxOf { it.right }
+        val totalSpan = (maxRight - minLeft).coerceAtLeast(1)
+
+        val searchStart = minLeft + (totalSpan * 0.38f).roundToInt()
+        val searchEnd = minLeft + (totalSpan * 0.62f).roundToInt()
+        val step = (totalSpan / 40).coerceAtLeast(4)
+        val crossMargin = (medianH * 0.5f).roundToInt()
+
+        var bestGutter = minLeft + totalSpan / 2
+        var bestScore = Int.MAX_VALUE
+        var x = searchStart
+        while (x <= searchEnd) {
+            var crossCount = 0
+            var leftCount = 0
+            var rightCount = 0
+            for (line in lines) {
+                if (line.left < x - crossMargin && line.right > x + crossMargin) {
+                    crossCount++
+                } else if (line.centerX <= x) {
+                    leftCount++
+                } else {
+                    rightCount++
+                }
+            }
+            val score = crossCount * 12 + abs(leftCount - rightCount)
+            if (score < bestScore) {
+                bestScore = score
+                bestGutter = x
+            }
+            x += step
+        }
+
+        val spanThreshold = (medianH * 0.65f).roundToInt()
+        val spanning = mutableListOf<OcrLineBox>()
+        val leftCol = mutableListOf<OcrLineBox>()
+        val rightCol = mutableListOf<OcrLineBox>()
+
+        for (line in lines) {
+            if (line.left < bestGutter - spanThreshold && line.right > bestGutter + spanThreshold) {
+                spanning.add(line)
+            } else if (line.centerX <= bestGutter) {
+                leftCol.add(line)
+            } else {
+                rightCol.add(line)
+            }
+        }
+
+        if (leftCol.size < 4 || rightCol.size < 4) return false
+        if (spanning.size > 2 && spanning.size > (lines.size * 0.18f).roundToInt()) return false
+
+        val leftTop = leftCol.minOf { it.top }
+        val leftBottom = leftCol.maxOf { it.bottom }
+        val rightTop = rightCol.minOf { it.top }
+        val rightBottom = rightCol.maxOf { it.bottom }
+        val overlap = (min(leftBottom, rightBottom) - max(leftTop, rightTop)).coerceAtLeast(0)
+        val maxColHeight = max(leftBottom - leftTop, rightBottom - rightTop).coerceAtLeast(1)
+        if (overlap.toFloat() / maxColHeight.toFloat() < 0.48f) return false
+
+        // Reject 2-up MCQ or Comparison Tables: count horizontally paired rows with same baseline
+        val mcqRightHits = rightCol.count {
+            it.text.trim().matches(Regex("^(?:[কখগঘঙচ]\\s*[).।:]|\\([কখগঘঙচb-dB-D]\\)|[b-dB-D]\\s*[).])\\s+\\S+.*$"))
+        }
+        if (mcqRightHits >= 2) return false
+
+        var pairedRows = 0
+        for (l in leftCol) {
+            if (rightCol.any { r -> abs(l.centerY - r.centerY) < medianH * 0.45f }) {
+                pairedRows++
+            }
+        }
+        val pairedRatio = pairedRows.toFloat() / min(leftCol.size, rightCol.size).toFloat()
+
+        val stopRegex = Regex(".*[\u0964.?!:]$")
+        val leftWrappedLines = leftCol.count { !stopRegex.matches(it.text.trim()) }
+        val rightWrappedLines = rightCol.count { !stopRegex.matches(it.text.trim()) }
+        val stopLinesCount = (leftCol + rightCol).count { stopRegex.matches(it.text.trim()) }
+        val avgWordsPerBox = (leftCol + rightCol).map {
+            it.text.trim().split(Regex("\\s+")).size
+        }.average()
+        val hasTableTitleCue = spanning.any {
+            it.text.trim().matches(Regex(".*(?:পার্থক্য|তুলনা|তালিকা|ছক|সময়সূচি|সময়সূচি|Comparison|Difference|Table|Chart).*"))
+        }
+        val interColGap = (rightCol.minOf { it.left } - leftCol.maxOf { it.right }).coerceAtLeast(0)
+
+        // Comparison tables align left/right cells on matching Y baselines with short cells,
+        // table heading cues, zero prose stops, or wide column gutters
+        if (hasTableTitleCue && pairedRatio >= 0.55f) {
+            return false
+        }
+        if (pairedRatio >= 0.68f && avgWordsPerBox <= 4.5 && (stopLinesCount == 0 || interColGap >= medianH * 4.5f)) {
+            return false
+        }
+        return leftWrappedLines >= 2 && rightWrappedLines >= 2
     }
 
     private fun formatTwoColumnPage(
         lines: List<OcrLineBox>,
         medianH: Float,
         unwrapParagraphs: Boolean,
-        isBengaliMode: Boolean
+        isBengaliMode: Boolean,
+        detectedTables: List<PageImagePreprocessor.TableGridRect> = emptyList()
     ): String {
         val minLeft = lines.minOf { it.left }
         val maxRight = lines.maxOf { it.right }
@@ -519,7 +688,7 @@ object BookLayoutFormatter {
         }
 
         if (leftCol.size < 2 || rightCol.size < 2) {
-            return formatSingleColumnLines(lines, medianH, unwrapParagraphs, isBengaliMode)
+            return formatSingleColumnLines(lines, medianH, unwrapParagraphs, isBengaliMode, detectedTables)
         }
 
         val firstColumnTop = minOf(leftCol.minOf { it.top }, rightCol.minOf { it.top })
@@ -528,12 +697,12 @@ object BookLayoutFormatter {
 
         val sections = mutableListOf<String>()
         if (topHeadings.isNotEmpty()) {
-            sections += formatSingleColumnLines(topHeadings, medianH, unwrapParagraphs = false, isBengaliMode = isBengaliMode)
+            sections += formatSingleColumnLines(topHeadings, medianH, unwrapParagraphs = false, isBengaliMode = isBengaliMode, detectedTables = detectedTables)
         }
-        sections += formatSingleColumnLines(leftCol, medianH, unwrapParagraphs, isBengaliMode)
-        sections += formatSingleColumnLines(rightCol, medianH, unwrapParagraphs, isBengaliMode)
+        sections += formatSingleColumnLines(leftCol, medianH, unwrapParagraphs, isBengaliMode, detectedTables)
+        sections += formatSingleColumnLines(rightCol, medianH, unwrapParagraphs, isBengaliMode, detectedTables)
         if (bottomSpanning.isNotEmpty()) {
-            sections += formatSingleColumnLines(bottomSpanning, medianH, unwrapParagraphs, isBengaliMode)
+            sections += formatSingleColumnLines(bottomSpanning, medianH, unwrapParagraphs, isBengaliMode, detectedTables)
         }
         return sections.filter { it.isNotBlank() }.joinToString("\n\n")
     }
@@ -542,25 +711,102 @@ object BookLayoutFormatter {
         lines: List<OcrLineBox>,
         medianH: Float,
         unwrapParagraphs: Boolean,
-        isBengaliMode: Boolean
+        isBengaliMode: Boolean,
+        detectedTables: List<PageImagePreprocessor.TableGridRect> = emptyList()
     ): String {
         return BookLayoutPatternEngine.formatColumnWithPatterns(
             lines = lines,
             medianH = medianH,
             unwrapParagraphs = unwrapParagraphs,
-            isBengaliMode = isBengaliMode
+            isBengaliMode = isBengaliMode,
+            detectedTables = detectedTables
         )
+    }
+
+    private val RUNNING_PAGE_HEADER_REGEX = Regex(
+        "^(?:(?:পৃষ্ঠা|পৃ\\.|Page)\\s*[0-9\u09E6-\u09EF]{1,4}|[0-9\u09E6-\u09EF]{1,4})$",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Stitches consecutive scanned book pages seamlessly:
+     * - Strips redundant running header / standalone page numbers repeated at the top of page N+1.
+     * - If the previous page ended mid-sentence (no terminal stop) and the next page does not
+     *   open with a new heading/question/table/list/box, continues the exact same paragraph smoothly.
+     * - Otherwise inserts a clean page divider.
+     */
+    fun stitchMultiPageTexts(
+        existingText: String,
+        nextPageText: String,
+        nextPageNumber: Int,
+        isBengaliUi: Boolean
+    ): String {
+        val prevTrimmed = existingText.trimEnd()
+        var nextLines = nextPageText.trim().replace("\r\n", "\n").lines().toMutableList()
+        if (prevTrimmed.isEmpty()) return nextPageText.trim()
+        if (nextLines.isEmpty() || nextLines.all { it.isBlank() }) return prevTrimmed
+
+        val prevFirstHeader = prevTrimmed.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !FigureDocumentParser.isStandaloneFigureToken(it) }
+            .orEmpty()
+
+        // Strip repeated short running book title or standalone top page number from top of next page
+        while (nextLines.size > 1) {
+            val top = nextLines.first().trim()
+            if (top.isEmpty()) {
+                nextLines.removeAt(0)
+                continue
+            }
+            val matchesRunningPageNum = RUNNING_PAGE_HEADER_REGEX.matches(top)
+            val matchesPrevRunningHeader = top.length in 3..45 &&
+                prevFirstHeader.equals(top, ignoreCase = true) &&
+                !FigureDocumentParser.isStandaloneFigureToken(top)
+            if (matchesRunningPageNum || matchesPrevRunningHeader) {
+                nextLines.removeAt(0)
+            } else {
+                break
+            }
+        }
+
+        val nextTrimmed = nextLines.joinToString("\n").trim()
+        if (nextTrimmed.isEmpty()) return prevTrimmed
+
+        val prevLastLine = prevTrimmed.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() }.orEmpty()
+        val nextFirstLine = nextTrimmed.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+
+        val prevEndsComplete = prevLastLine.matches(Regex(".*[\u0964.?!:ঃ”’\")\\]]$")) ||
+            BookLayoutPatternEngine.startsDistinctStructuralBlock(prevLastLine)
+        val nextStartsNewBlock = BookLayoutPatternEngine.startsDistinctStructuralBlock(nextFirstLine)
+
+        if (!prevEndsComplete && !nextStartsNewBlock) {
+            return if (prevTrimmed.length >= 2 &&
+                prevTrimmed.endsWith("-") &&
+                prevTrimmed[prevTrimmed.length - 2].isLetter()
+            ) {
+                prevTrimmed.dropLast(1) + nextTrimmed
+            } else {
+                "$prevTrimmed $nextTrimmed"
+            }
+        }
+
+        val divider = if (isBengaliUi) {
+            "\n\n--- পাতা $nextPageNumber ---\n\n"
+        } else {
+            "\n\n--- Page $nextPageNumber ---\n\n"
+        }
+        return prevTrimmed + divider + nextTrimmed
     }
 
     private val DETACHED_BENGALI_SIGNS_REGEX = Regex("\\s+([\u0981-\u0983\u09BC\u09BE-\u09CD\u09D7]+)")
     private val BENGALI_PIPE_END_REGEX = Regex("([\u0980-\u09FF])\\s*\\|+")
     private val BENGALI_SPACE_BEFORE_PUNCT_REGEX = Regex("\\s+([\u0964,?!;:])")
-    private val NOISE_ONLY_LINE_REGEX = Regex("^[\\s.,:;\"'`‘’“”~|\\-_=+—–•·*\\\\/<>©®¢™°]{1,12}$")
+    private val NOISE_ONLY_LINE_REGEX = Regex("^[\\s.,:;\"'`‘’“”~|\\-_=+—–•·*\\\\/<>©®¢™°$]{1,12}$")
     private val DEGREE_FRAGMENT_ONLY_LINE_REGEX = Regex("^[0-9\u09E6-\u09EF]{1,2}°$")
     private val MULTI_SPACE_REGEX = Regex(" {2,}")
 
-    private val CORRUPT_OCR_SYMBOLS_REGEX = Regex("[©®™¢¤§¶†‡_]+")
-    private val BORDER_LINE_PIPE_NOISE_REGEX = Regex("(?:^|\\s)[—–-]*_+[\\s|]*|(?:^|\\s)\\|+(?=\\s|$)|\\s+[—–-]+$")
+    private val CORRUPT_OCR_SYMBOLS_REGEX = Regex("(?:[©®™¢¤§¶†‡]+|(?<!_)_(?!_)|(?<!_)__(?!_))")
+    private val BORDER_LINE_PIPE_NOISE_REGEX = Regex("(?:^|\\s)[—–-]*_{1,2}(?=[\\s|]|$)|(?:^|\\s)\\|+(?=\\s|$)|\\s+[—–-]+$")
     private val DANGLING_MATH_SYMBOL_BN_REGEX = Regex(
         "(?:(?<![0-9\u09E6-\u09EF\u0980-\u09FFA-Za-z)]\\s?)=+|=+(?!\\s?[0-9\u09E6-\u09EF\u0980-\u09FFA-Za-z(])|(?<![0-9\u09E6-\u09EFA-Za-z)]\\s?)[<>]+|[<>]+(?!\\s?[0-9\u09E6-\u09EFA-Za-z(]))"
     )
@@ -572,69 +818,98 @@ object BookLayoutFormatter {
     private val LEADING_SPECK_QUOTE_REGEX = Regex("(^|\\s)['`’]+(?=[\u0980-\u09FF])")
     private val TRAILING_SPECK_QUOTE_REGEX = Regex("([\u0980-\u09FF\u0964?!,])['`]+(?=\\s|$)")
     private val INLINE_SPECK_DOT_BN_REGEX = Regex("([\u0980-\u09FF]{2,})\\.+\\s*(?=[\u0980-\u09FF])")
-    private val INLINE_SPECK_TIGHT_COLON_BN_REGEX = Regex("([\u0980-\u09FF]{2,}):(?=[\u0980-\u09FF])")
-    private val MID_LINE_SPECK_COLON_BN_REGEX = Regex("(?<=\\s)([\u0980-\u09FF]{2,}):\\s+(?=[\u0980-\u09FF])")
+    private val INLINE_SPECK_TIGHT_COLON_BN_REGEX = Regex("([\u0985-\u09DC\u09DF]{2,}):(?=[\u0985-\u09DC\u09DF])")
+    private val MID_LINE_SPECK_COLON_BN_REGEX = Regex("(?<=\\s)([\u0985-\u09DC\u09DF]{2,}):\\s+(?=[\u0985-\u09DC\u09DF])")
     private val TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX = Regex("([\u0964?!])[.,:;]+")
     private val TRAILING_COLON_SEMI_BN_LINE_REGEX = Regex("([\u0980-\u09FF])(?:;+|(?<!হলো|হল|যথা|যেমন|নিম্নরূপ|আছে|হয়|হয়):+)$")
     private val REPEATED_PUNCT_BURST_REGEX = Regex("[.:;]{2,}")
-    private val NUMBER_COLON_NOISE_REGEX = Regex("(^|\\s)[0-9\u09E6-\u09EF]+:[0-9\u09E6-\u09EF:]+(?=\\s|$)")
+    private val NUMBER_COLON_NOISE_REGEX = Regex(
+        "(^|\\s)(?:[0-9\u09E6-\u09EF]+:[0-9\u09E6-\u09EF:]*:|(?:[0-9]+:[\u09E6-\u09EF]+|[\u09E6-\u09EF]+:[0-9]+)[0-9\u09E6-\u09EF:]*)(?=\\s|$)"
+    )
+    private val FORMATTED_TABLE_LINE_REGEX = Regex("^.*\\S.*\\s\\|\\s.*$")
 
     /**
      * Cleans common OCR artifacts, detached Bengali vowel signs, stray speck punctuation,
-     * corrupt symbols, halant fragments, ghost number bursts, and non-word Bengali misspellings
-     * while preserving genuine book line breaks.
+     * corrupt symbols, halant fragments, ghost number bursts, and context-aware Bengali spellings
+     * while preserving formatted table column dividers and genuine book line breaks.
      */
     fun postProcessOfflineText(raw: String, isBengaliMode: Boolean): String {
+        val isScienceMathPage = BengaliOfflineDictionary.detectScienceMathContext(raw)
         val cleanedLines = raw
             .replace("\r\n", "\n")
             .lines()
             .mapNotNull { line ->
-                var current = line.trim()
-                if (current.isEmpty()) return@mapNotNull ""
-                if (NOISE_ONLY_LINE_REGEX.matches(current)) return@mapNotNull null
+                val trimmed = line.trim()
+                if (trimmed.isEmpty()) return@mapNotNull ""
+                if (FigureDocumentParser.isStandaloneFigureToken(trimmed)) return@mapNotNull trimmed
+                if (NOISE_ONLY_LINE_REGEX.matches(trimmed)) return@mapNotNull null
 
-                current = MULTI_SPACE_REGEX.replace(current, " ")
-
-                if (isBengaliMode || current.any { it in '\u0980'..'\u09FF' }) {
-                    current = DETACHED_BENGALI_SIGNS_REGEX.replace(current, "$1")
-                    current = BENGALI_PIPE_END_REGEX.replace(current, "$1\u0964")
-                    current = current.replace(Regex("([\u0980-\u09FF])\\s+[|lI](\\s|$)"), "$1\u0964$2")
-                    current = CORRUPT_OCR_SYMBOLS_REGEX.replace(current, " ")
-                    current = BORDER_LINE_PIPE_NOISE_REGEX.replace(current, " ")
-                    current = DANGLING_MATH_SYMBOL_BN_REGEX.replace(current, " ")
-                    current = NUMBER_COLON_NOISE_REGEX.replace(current, " ")
-                    current = REPEATED_PUNCT_BURST_REGEX.replace(current, " ")
-                    current = GLUED_OPEN_PAREN_BN_REGEX.replace(current, "$1$2")
-                    current = STANDALONE_HALANT_FRAGMENT_REGEX.replace(current, "$1")
-                    current = LEADING_SPECK_QUOTE_REGEX.replace(current, "$1")
-                    current = TRAILING_SPECK_QUOTE_REGEX.replace(current, "$1")
-                    current = INLINE_SPECK_DOT_BN_REGEX.replace(current, "$1 ")
-                    current = INLINE_SPECK_TIGHT_COLON_BN_REGEX.replace(current, "$1 ")
-                    current = MID_LINE_SPECK_COLON_BN_REGEX.replace(current, "$1 ")
-                    current = TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX.replace(current, "$1")
-                    current = BENGALI_SPACE_BEFORE_PUNCT_REGEX.replace(current, "$1")
-                    current = TRAILING_COLON_SEMI_BN_LINE_REGEX.replace(current, "$1")
-                    if (isBengaliMode) {
-                        current = current.replace(Regex("([\u0980-\u09FF]{2,})\\.$"), "$1")
+                if (FORMATTED_TABLE_LINE_REGEX.matches(trimmed)) {
+                    val rawCells = trimmed.split(" | ")
+                    val cleanedCells = rawCells.map { cell ->
+                        cleanSingleLineSegment(cell, isBengaliMode, isScienceMathPage) ?: ""
                     }
-                    current = current.replace(Regex("\u0964([\u0980-\u09FFa-zA-Z0-9])"), "\u0964 $1")
-                    current = BengaliOfflineDictionary.correctLine(current)
-                    current = MULTI_SPACE_REGEX.replace(current, " ").trim()
-                    current = TRAILING_ORPHAN_DEGREE_REGEX.replace(current, "").trim()
-                    current = STRAY_LEADING_LINE_PUNCT_REGEX.replace(current, "").trim()
-                    if (NOISE_ONLY_LINE_REGEX.matches(current) || DEGREE_FRAGMENT_ONLY_LINE_REGEX.matches(current)) {
-                        return@mapNotNull null
-                    }
-                } else {
-                    current = current.replace(Regex("\\s+([.,?!;:])"), "$1")
+                    return@mapNotNull if (cleanedCells.all { it.isBlank() }) null else cleanedCells.joinToString(" | ")
                 }
 
-                current.trim().takeIf { it.isNotEmpty() }
+                cleanSingleLineSegment(trimmed, isBengaliMode, isScienceMathPage)
             }
 
         return cleanedLines
             .joinToString("\n")
             .replace(Regex("\n{3,}"), "\n\n")
             .trim()
+    }
+
+    private fun cleanSingleLineSegment(
+        rawSegment: String,
+        isBengaliMode: Boolean,
+        isScienceMathPage: Boolean
+    ): String? {
+        var current = rawSegment.trim()
+        if (current.isEmpty() || NOISE_ONLY_LINE_REGEX.matches(current)) return null
+        current = MULTI_SPACE_REGEX.replace(current, " ")
+
+        if (isBengaliMode || current.any { it in '\u0980'..'\u09FF' }) {
+            current = BengaliOfflineDictionary.correctEnglishOcrLine(current)
+            current = DETACHED_BENGALI_SIGNS_REGEX.replace(current, "$1")
+            current = BENGALI_PIPE_END_REGEX.replace(current, "$1\u0964")
+            current = current.replace(Regex("([\u0980-\u09FF])\\s+\\|(\\s|$)"), "$1\u0964$2")
+            current = current.replace(Regex("([\u0980-\u09FF])\\s+[lI](\\s+[\u0980-\u09FF]|$)"), "$1\u0964$2")
+            current = CORRUPT_OCR_SYMBOLS_REGEX.replace(current, " ")
+            current = BORDER_LINE_PIPE_NOISE_REGEX.replace(current, " ")
+            current = DANGLING_MATH_SYMBOL_BN_REGEX.replace(current, " ")
+            current = NUMBER_COLON_NOISE_REGEX.replace(current, " ")
+            current = REPEATED_PUNCT_BURST_REGEX.replace(current, " ")
+            current = GLUED_OPEN_PAREN_BN_REGEX.replace(current, "$1$2")
+            current = STANDALONE_HALANT_FRAGMENT_REGEX.replace(current, "$1")
+            current = LEADING_SPECK_QUOTE_REGEX.replace(current, "$1")
+            current = TRAILING_SPECK_QUOTE_REGEX.replace(current, "$1")
+            current = INLINE_SPECK_DOT_BN_REGEX.replace(current, "$1 ")
+            current = INLINE_SPECK_TIGHT_COLON_BN_REGEX.replace(current, "$1 ")
+            current = MID_LINE_SPECK_COLON_BN_REGEX.replace(current, "$1 ")
+            current = TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX.replace(current, "$1")
+            current = BENGALI_SPACE_BEFORE_PUNCT_REGEX.replace(current, "$1")
+            current = TRAILING_COLON_SEMI_BN_LINE_REGEX.replace(current, "$1")
+            if (isBengaliMode) {
+                current = current.replace(Regex("([\u0980-\u09FF]{2,})\\.$"), "$1")
+            }
+            current = current.replace(Regex("\u0964([\u0980-\u09FFa-zA-Z0-9])"), "\u0964 $1")
+            current = BengaliOfflineDictionary.correctLine(
+                line = current,
+                isScienceMathContext = isScienceMathPage || BengaliOfflineDictionary.detectScienceMathContext(current)
+            )
+            current = MULTI_SPACE_REGEX.replace(current, " ").trim()
+            current = TRAILING_ORPHAN_DEGREE_REGEX.replace(current, "").trim()
+            current = STRAY_LEADING_LINE_PUNCT_REGEX.replace(current, "").trim()
+            if (NOISE_ONLY_LINE_REGEX.matches(current) || DEGREE_FRAGMENT_ONLY_LINE_REGEX.matches(current)) {
+                return null
+            }
+        } else {
+            current = BengaliOfflineDictionary.correctEnglishOcrLine(current)
+            current = current.replace(Regex("\\s+([.,?!;:])"), "$1")
+        }
+
+        return current.trim().takeIf { it.isNotEmpty() }
     }
 }

@@ -29,6 +29,10 @@
     <string name="capture_cd_en">Capture page</string>
     <string name="gallery_bn">গ্যালারি</string>
     <string name="gallery_en">Gallery</string>
+    <string name="batch_scan_bn">ব্যাচ</string>
+    <string name="batch_scan_en">Batch</string>
+    <string name="batch_pick_bn">একাধিক পাতা একসাথে স্ক্যান করুন</string>
+    <string name="batch_pick_en">Batch Scan Multiple Pages</string>
     <string name="flash_cd_bn">ফ্ল্যাশ লাইট</string>
     <string name="flash_cd_en">Toggle torch</string>
     <string name="camera_perm_title_bn">বই স্ক্যান করতে ক্যামেরা অনুমতি দিন</string>
@@ -57,6 +61,8 @@
     <string name="extracting_bn_only_en">Reading Bengali text offline…</string>
     <string name="extracting_en_only_bn">অফলাইনে ইংরেজি লেখা সাজিয়ে নেওয়া হচ্ছে…</string>
     <string name="extracting_en_only_en">Formatting English book text offline…</string>
+    <string name="extracting_page_progress_bn">পৃষ্ঠা %1$d / %2$d</string>
+    <string name="extracting_page_progress_en">Page %1$d of %2$d</string>
     <string name="no_text_found_bn">ছবিতে স্পষ্ট কোনো লেখা পাওয়া যায়নি। বইয়ের পাতা সোজা রেখে পর্যাপ্ত আলোয় ছবি তুলে চেষ্টা করুন।</string>
     <string name="no_text_found_en">No clear text detected. Try holding the page flat with bright lighting.</string>
 
@@ -175,4 +181,62 @@
     <string name="share_txt_en">Share Text</string>
     <string name="export_saved_bn">ফাইল সফলভাবে সেভ হয়েছে!</string>
     <string name="export_saved_en">File saved successfully!</string>
+
+    <!-- Auto Figure Reconstruction -->
+    <string name="figure_label_bn">চিত্র</string>
+    <string name="figure_label_en">Figure</string>
+    <string name="figure_tap_zoom_bn">বড় করে দেখতে ট্যাপ করুন</string>
+    <string name="figure_tap_zoom_en">Tap to zoom</string>
+    <string name="figure_mode_sketch_bn">স্কেচ রূপ</string>
+    <string name="figure_mode_sketch_en">Ink Sketch</string>
+    <string name="figure_mode_photo_bn">মূল ছবি</string>
+    <string name="figure_mode_photo_en">Original Crop</string>
+    <string name="figure_remove_bn">চিত্র সরান</string>
+    <string name="figure_remove_en">Remove</string>
+    <string name="figure_removed_toast_bn">নোট থেকে চিত্রটি সরানো হয়েছে</string>
+    <string name="figure_removed_toast_en">Figure removed from note</string>
+    <string name="figure_download_bn">ইমেজ সেভ</string>
+    <string name="figure_download_en">Save Image</string>
+    <string name="figure_saved_gallery_bn">চিত্রটি গ্যালারিতে ও আউটপুটে সেভ হয়েছে!</string>
+    <string name="figure_saved_gallery_en">Figure saved to Gallery &amp; Outputs!</string>
+    <string name="figure_saved_outputs_bn">চিত্রটি তৈরি করা হয়েছে — কোথায় সেভ করবেন বেছে নিন</string>
+    <string name="figure_saved_outputs_en">Image ready — choose where to save</string>
+
+    <!-- NotebookLM 3-Layer Workspace -->
+    <string name="tab_sources_bn">সোর্স</string>
+    <string name="tab_sources_en">Sources</string>
+    <string name="tab_note_bn">নোট</string>
+    <string name="tab_note_en">Note</string>
+    <string name="tab_outputs_bn">আউটপুট</string>
+    <string name="tab_outputs_en">Outputs</string>
+    <string name="sources_header_bn">ব্যবহৃত সোর্স পাতাসমূহ</string>
+    <string name="sources_header_en">Note Sources (Sequential)</string>
+    <string name="sources_subtitle_bn">এই নোটটি নিচের ক্রমানুযায়ী স্ক্যান করা পাতাগুলো থেকে তৈরি হয়েছে</string>
+    <string name="sources_subtitle_en">Ordered pages used to compile this study note</string>
+    <string name="source_item_label_bn">সোর্স %1$d</string>
+    <string name="source_item_label_en">Source %1$d</string>
+    <string name="sources_empty_bn">এই নোটের সাথে কোনো মূল ছবি সংযুক্ত নেই। নতুন পাতা যোগ করে সোর্স যুক্ত করুন।</string>
+    <string name="sources_empty_en">No source images attached yet. Add a page to attach a source.</string>
+    <string name="standalone_figures_title_bn">পৃথক করা চিত্রসমূহ (আলাদা ডাউনলোড)</string>
+    <string name="standalone_figures_title_en">Extracted Figures (Standalone Download)</string>
+    <string name="studio_create_header_bn">আউটপুট তৈরি করুন</string>
+    <string name="studio_create_header_en">Create Studio Output</string>
+    <string name="studio_pdf_action_bn">PDF বানান</string>
+    <string name="studio_pdf_action_en">Create PDF</string>
+    <string name="studio_txt_action_bn">TXT বানান</string>
+    <string name="studio_txt_action_en">Create .TXT</string>
+    <string name="studio_figures_action_bn">সব চিত্র সেভ</string>
+    <string name="studio_figures_action_en">Save All Figures</string>
+    <string name="studio_generated_header_bn">তৈরি করা আউটপুটসমূহ</string>
+    <string name="studio_generated_header_en">Generated Outputs</string>
+    <string name="studio_outputs_empty_bn">এখনো কোনো PDF, ইমেজ বা সারাংশ তৈরি করা হয়নি। উপরের বাটন থেকে একটি আউটপুট তৈরি করুন।</string>
+    <string name="studio_outputs_empty_en">No PDF, image, or study outputs generated yet. Create one above.</string>
+    <string name="output_created_pdf_bn">PDF তৈরি হয়েছে এবং আউটপুটে যুক্ত হয়েছে!</string>
+    <string name="output_created_pdf_en">PDF created and added to Outputs!</string>
+    <string name="output_created_txt_bn">TXT ফাইল তৈরি হয়েছে এবং আউটপুটে যুক্ত হয়েছে!</string>
+    <string name="output_created_txt_en">TXT file created and added to Outputs!</string>
+    <string name="output_open_bn">খুলুন</string>
+    <string name="output_open_en">Open</string>
+    <string name="output_save_as_bn">ডিভাইসে সেভ</string>
+    <string name="output_save_as_en">Save As</string>
 </resources>

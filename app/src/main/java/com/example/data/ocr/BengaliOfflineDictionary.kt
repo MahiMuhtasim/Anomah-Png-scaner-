@@ -28,6 +28,9 @@ object BengaliOfflineDictionary {
     // Invalid আ + ্য (e.g. আ্যাসিড -> অ্যাসিড, আ্যালকোহল -> অ্যালকোহল)
     private val INVALID_AA_YAPHALA_REGEX = Regex("\u0986\u09CD\u09AF")
 
+    // Visarga mistakenly scanned for colon at end of Bengali intro terms ("হলঃ" -> "হলো:")
+    private val TRAILING_VISARGA_INTRO_REGEX = Regex("(হলো|হল|যথা|যেমন|নিম্নরূপ|কারণ)\u0983(?=\\s|$|[.,])")
+
     // Standalone "এঁ" misread from "ঐ" (e.g. "এঁ দ্রবণ" -> "ঐ দ্রবণ") without touching "এঁকে"/"এঁটো"
     private val STANDALONE_EN_TO_OI_REGEX = Regex("(?<![\u0980-\u09FF])\u098F\u0981(?![\u0980-\u09FF])")
 
@@ -39,6 +42,20 @@ object BengaliOfflineDictionary {
 
     // Spaced ASCII degree + unit like "25 ° C" -> "25° C"
     private val SPACED_DEGREE_SYMBOL_REGEX = Regex("([0-9\u09E6-\u09EF])\\s+°\\s*([CFcf]|সে\\.?|ফা\\.?|সেলসিয়াস|সেলসিয়াস)")
+
+    // English OCR unambiguous confusions (pronoun I as 1/l/], "twio", "mto", "Com/Callus")
+    private val EN_PRONOUN_MISREAD_REGEX = Regex(
+        "(?<=^|\\s)(?:l|1|\\])(?=\\s+(?:asked|said|replied|explained|urged|told|am|was|will|would|cannot|can|think|know|had|have|went|saw|looked|got|sat|could|should|must|stated)\\b)"
+    )
+    private val EN_I_WAS_APOS_REGEX = Regex("(?<![A-Za-z0-9])I['’]was(?![A-Za-z])")
+    private val EN_TWO_MISREAD_REGEX = Regex("\\bt(?:wio|vio|vvio)\\b")
+    private val EN_INTO_MISREAD_REGEX = Regex("(?<![A-Za-z])mto(?=\\s+(?:the|a|an|that|this|his|her|their|our|my|your)\\b)")
+    private val EN_CORN_CALLUS_REGEX = Regex("\\bCom/Callus\\b")
+
+    // Fill-in-the-blanks & flowchart arrow spacing normalization
+    private val FILL_BLANK_UNDERSCORE_REGEX = Regex("(?<=^|\\s)_{3,}(?=\\s|[.,?!\u0964:;)]|$)")
+    private val FILL_BLANK_DOTS_REGEX = Regex("(?<=\\s)\\.{4,}(?=\\s|[.,?!\u0964](?:\\s|$)|$)(?!\\s*[0-9\u09E6-\u09EF]{1,4}$)")
+    private val FLOW_ARROW_SPACING_REGEX = Regex("\\s*(->|=>|→|⇒)\\s*")
 
     private val SCIENCE_CONTEXT_CUE_REGEX = Regex(
         "(?:দ্রবণ|দ্রব\\b|দ্রাবক|দ্রবণীয়তা|দ্রবণীয়তা|তাপমাত্রা|সেলসিয়াস|সেলসিয়াস|ফারেনহাইট|কেলভিন|অ্যাসিড|এসিড|ক্ষার|বিক্রিয়া|বিক্রিয়া|রাসায়নিক|রাসায়নিক|অণু|পরমাণু|সমীকরণ|সংজ্ঞা|সূত্র|উপপাদ্য|ঘনত্ব|ভোল্ট|ওহম|ত্বরণ|ভগ্নাংশ|pH|H2O|CO2|NaCl|HCl|H2SO4|cm2|cm3|solution|solute|solvent|temperature|celsius|equation|formula|theorem)",
@@ -63,8 +80,8 @@ object BengaliOfflineDictionary {
         Regex("\\bH2\\b") to "H₂"
     )
 
-    private val ALGEBRA_POWER2_REGEX = Regex("(\\b[a-zA-Z]|\\))\\^?2(?=\\s*(?:[+\\-=<>*/)]|$))")
-    private val ALGEBRA_POWER3_REGEX = Regex("(\\b[a-zA-Z]|\\))\\^?3(?=\\s*(?:[+\\-=<>*/)]|$))")
+    private val ALGEBRA_POWER2_REGEX = Regex("(\\b[a-zA-Z]|\\))\\^?2(?=\\s*(?:[+\\-=<>*/),.\u0964;:]|$)|\\s+[\u0980-\u09FF])")
+    private val ALGEBRA_POWER3_REGEX = Regex("(\\b[a-zA-Z]|\\))\\^?3(?=\\s*(?:[+\\-=<>*/),.\u0964;:]|$)|\\s+[\u0980-\u09FF])")
     private val UNIT_POWER2_REGEX = Regex("\\b(cm|mm|km|m|ft)\\^?2\\b")
     private val UNIT_POWER3_REGEX = Regex("\\b(cm|mm|km|m|ft)\\^?3\\b")
 
@@ -191,6 +208,38 @@ object BengaliOfflineDictionary {
         "উদাগরণ" to "উদাহরণ",
         "বিগ্ৰিয়া" to "বিক্রিয়া",
 
+        // Medical, health & reading-passage OCR non-words
+        "তুকের" to "ত্বকের",
+        "দাত" to "দাঁত",
+        "দাতের" to "দাঁতের",
+        "দাতগুলো" to "দাঁতগুলো",
+        "মাংশপেশী" to "মাংসপেশী",
+        "মাংশপেশীতে" to "মাংসপেশীতে",
+        "মাংশপেশি" to "মাংসপেশি",
+        "মাংশপেশিতে" to "মাংসপেশিতে",
+        "পেরিওডেন্টাল" to "পেরিওডন্টাল",
+        "প্যাসেজ্টি" to "প্যাসেজটি",
+        "প্যাসেজ্টির" to "প্যাসেজটির",
+        "বপড়" to "কাপড়",
+        "বপড়" to "কাপড়",
+
+        // Academic & textbook frequent broken conjuncts
+        "গুরুত্বপূন" to "গুরুত্বপূর্ণ",
+        "গুরুত্বপুর্ণ" to "গুরুত্বপূর্ণ",
+        "সর্ম্পক" to "সম্পর্ক",
+        "সর্ম্পকে" to "সম্পর্কে",
+        "আন্দালন" to "আন্দোলন",
+        "সমম্বয়" to "সমন্বয়",
+        "সমম্বয়" to "সমন্বয়",
+        "উদাহরন" to "উদাহরণ",
+        "সমীকরন" to "সমীকরণ",
+        "বর্ননা" to "বর্ণনা",
+        "বর্ননায়" to "বর্ণনায়",
+        "বর্ননায়" to "বর্ণনায়",
+        "পদ্ধতী" to "পদ্ধতি",
+        "অন্তভুক্ত" to "অন্তর্ভুক্ত",
+        "স্বরন" to "স্মরণ",
+
         // Common accidentally fused two-word pairs from tight book kerning
         "দেখিতেপায়" to "দেখিতে পায়",
         "তাহারটাক" to "তাহার টাক",
@@ -203,6 +252,8 @@ object BengaliOfflineDictionary {
         "নবণ" to "লবণ",
         "দ্রবীয়" to "দ্রবণীয়",
         "দ্রবীয়" to "দ্রবণীয়",
+        "দ্রবনীয়" to "দ্রবণীয়",
+        "দ্রবনীয়" to "দ্রবণীয়",
         "এসিটিক" to "অ্যাসিটিক",
         "গুকোজ" to "গ্লুকোজ",
         "পটাশিয়ম" to "পটাশিয়াম"
@@ -222,6 +273,8 @@ object BengaliOfflineDictionary {
 
     private fun normalizeForm(input: String): String {
         var text = input
+            .replace('\u09F0', '\u09AC') // Assamese ৰ -> Bengali ব (tesseract ben artifact)
+            .replace('\u09F1', '\u09AC') // Assamese ৱ -> Bengali ব
         text = DECOMPOSED_AA_REGEX.replace(text, "\u0986")
         text = DECOMPOSED_O_REGEX.replace(text, "\u09CB")
         text = DECOMPOSED_AU_REGEX.replace(text, "\u09CC")
@@ -245,9 +298,14 @@ object BengaliOfflineDictionary {
         text = LEADING_ORPHAN_VIRAMA_REGEX.replace(text, "$1")
         text = LEADING_LEFT_VOWEL_REGEX.replace(text, "$1$3$2")
         text = INVALID_AA_YAPHALA_REGEX.replace(text, "\u0985\u09CD\u09AF")
+        text = TRAILING_VISARGA_INTRO_REGEX.replace(text) { m ->
+            val word = if (m.groupValues[1] == "হল") "হলো" else m.groupValues[1]
+            "$word:"
+        }
         text = STANDALONE_EN_TO_OI_REGEX.replace(text, "\u0990")
         text = JAMMED_DEGREE_TEMP_REGEX.replace(text, "$1° $2")
         text = SPACED_DEGREE_SYMBOL_REGEX.replace(text, "$1°$2")
+        text = correctEnglishOcrLine(text)
 
         if (isScienceMathContext) {
             for ((regex, replacement) in CHEMICAL_FORMULA_MAP) {
@@ -255,8 +313,11 @@ object BengaliOfflineDictionary {
             }
             text = UNIT_POWER2_REGEX.replace(text, "$1²")
             text = UNIT_POWER3_REGEX.replace(text, "$1³")
-            text = ALGEBRA_POWER2_REGEX.replace(text, "$1²")
-            text = ALGEBRA_POWER3_REGEX.replace(text, "$1³")
+            val hasMathOperatorOnLine = text.any { it == '=' || it == '+' || it == '−' || it == '×' || it == '÷' }
+            if (hasMathOperatorOnLine) {
+                text = ALGEBRA_POWER2_REGEX.replace(text, "$1²")
+                text = ALGEBRA_POWER3_REGEX.replace(text, "$1³")
+            }
         }
 
         return BENGALI_WORD_REGEX.replace(text) { match ->
@@ -265,5 +326,25 @@ object BengaliOfflineDictionary {
                 ?: (if (isScienceMathContext) NORMALIZED_SCIENCE_CORRECTIONS[word] else null)
                 ?: word
         }
+    }
+
+    fun correctEnglishOcrLine(line: String): String {
+        if (line.isBlank()) return line
+        var text = EN_I_WAS_APOS_REGEX.replace(line, "I was")
+        text = EN_PRONOUN_MISREAD_REGEX.replace(text, "I")
+        text = EN_TWO_MISREAD_REGEX.replace(text, "two")
+        text = EN_INTO_MISREAD_REGEX.replace(text, "into")
+        text = EN_CORN_CALLUS_REGEX.replace(text, "Corn/Callus")
+        text = FILL_BLANK_UNDERSCORE_REGEX.replace(text, "______")
+        text = FILL_BLANK_DOTS_REGEX.replace(text, "______")
+        if (text.contains("→") || text.contains("⇒") || text.contains("->") || text.contains("=>")) {
+            text = FLOW_ARROW_SPACING_REGEX.replace(text) { m ->
+                when (m.groupValues[1]) {
+                    "->", "→" -> " → "
+                    else -> " ⇒ "
+                }
+            }
+        }
+        return text
     }
 }

@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.local.FigureDocumentParser
 import com.example.data.local.OcrMode
 import com.example.data.local.ScanRecord
 import com.example.ui.HistoryFilter
@@ -304,7 +305,8 @@ fun HistoryScreen(
                         isBengaliUi = isBengaliUi,
                         onOpen = { onOpenScan(record) },
                         onCopy = {
-                            copyTextToClipboard(context, record.title, record.extractedText)
+                            val readable = FigureDocumentParser.toPlainReadableText(record.extractedText, isBengaliUi)
+                            copyTextToClipboard(context, record.title, readable)
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             onShowMessage(copiedMsg)
                         },
@@ -325,6 +327,17 @@ private fun SavedScanCard(
     onDelete: () -> Unit
 ) {
     val parsedMode = OcrMode.fromStored(record.mode)
+    val sourceCount = com.example.data.local.NoteWorkspaceCodec.parseSourcePaths(
+        record.sourcePathsData,
+        record.imagePath
+    ).count { File(it).exists() }
+    val figureCount = FigureDocumentParser.extractFigureIds(record.extractedText).size
+    val outputCount = com.example.data.local.NoteWorkspaceCodec.parseOutputs(record.outputsData).size
+    val metaExtras = buildList {
+        if (sourceCount > 0) add(if (isBengaliUi) "$sourceCount সোর্স" else "$sourceCount src")
+        if (figureCount > 0) add(if (isBengaliUi) "$figureCount চিত্র" else "$figureCount fig")
+        if (outputCount > 0) add(if (isBengaliUi) "$outputCount আউটপুট" else "$outputCount out")
+    }.joinToString(" • ")
     val timeAgo = DateUtils.getRelativeTimeSpanString(
         record.createdAt,
         System.currentTimeMillis(),
@@ -379,15 +392,25 @@ private fun SavedScanCard(
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "${
-                            when (parsedMode) {
-                                OcrMode.OFFLINE_BENGALI_MIXED -> if (isBengaliUi) "বাংলা+EN" else "BN+EN"
-                                OcrMode.OFFLINE_BENGALI -> if (isBengaliUi) "বাংলা" else "Bangla"
-                                OcrMode.OFFLINE_ENGLISH -> if (isBengaliUi) "ইংরেজি" else "English"
+                        text = buildString {
+                            append(
+                                when (parsedMode) {
+                                    OcrMode.OFFLINE_BENGALI_MIXED -> if (isBengaliUi) "বাংলা+EN" else "BN+EN"
+                                    OcrMode.OFFLINE_BENGALI -> if (isBengaliUi) "বাংলা" else "Bangla"
+                                    OcrMode.OFFLINE_ENGLISH -> if (isBengaliUi) "ইংরেজি" else "English"
+                                }
+                            )
+                            if (metaExtras.isNotEmpty()) {
+                                append(" • ")
+                                append(metaExtras)
                             }
-                        } • $timeAgo",
+                            append(" • ")
+                            append(timeAgo)
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -428,7 +451,7 @@ private fun SavedScanCard(
             )
 
             Text(
-                text = record.extractedText,
+                text = FigureDocumentParser.toPlainReadableText(record.extractedText, isBengaliUi),
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontFamily = NotoBengaliFontFamily
                 ),

@@ -1,16 +1,25 @@
 package com.example
 
+import com.example.data.local.DocumentBlock
+import com.example.data.local.FigureDocumentParser
+import com.example.data.local.FigureRenderMode
+import com.example.data.local.NoteOutputItem
+import com.example.data.local.NoteOutputKind
+import com.example.data.local.NoteWorkspaceCodec
 import com.example.data.ocr.BengaliOfflineDictionary
 import com.example.data.ocr.BookLayoutFormatter
 import com.example.data.ocr.OcrLineBox
 import com.example.data.ocr.OfflineTesseractOcr
 import com.example.data.ocr.OfflineTesseractOcr.RawOcrLine
 import com.example.data.ocr.OfflineTesseractOcr.RawOcrWord
+import com.example.data.ocr.PageFigureExtractor
+import com.example.data.ocr.PageImagePreprocessor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.tan
 
@@ -449,5 +458,676 @@ class BookLayoutFormatterTest {
         assertTrue("TOC should clean dot leaders cleanly:\n$tocOut", tocOut.contains("সততার পুরস্কার — ১২"))
         assertTrue("TOC entries should stay 1 per line:\n$tocOut", tocOut.contains("মিনু — ২৪\nনীল নদ আর পিরামিডের দেশ — ৩৮"))
     }
+
+    @Test
+    fun masksDenseDiagramsWhileSparingNormalTextLines() {
+        val w = 320
+        val h = 360
+        val gray = IntArray(w * h) { 255 }
+
+        // Top region (y=20..120): crisp horizontal text bands separated by clear white line gaps
+        for (lineY in listOf(30, 60, 90)) {
+            for (y in lineY until lineY + 10) {
+                for (x in 30 until 290 step 3) {
+                    gray[y * w + x] = 20
+                    gray[y * w + x + 1] = 20
+                }
+            }
+        }
+
+        // Bottom region (y=160..320, x=60..260): dense hatched/solid figure (>3x3 tiles, no horizontal white rows)
+        for (y in 160 until 320) {
+            for (x in 60 until 260) {
+                if ((x + y) % 2 == 0 || y % 3 == 0) {
+                    gray[y * w + x] = 25
+                }
+            }
+        }
+
+        PageImagePreprocessor.maskDenseDiagramsInPlace(gray, w, h)
+
+        // Text pixel must survive unmasked
+        assertEquals("Normal text line pixel should stay dark", 20, gray[35 * w + 33])
+        // Center of dense diagram must be masked to pure white (255)
+        assertEquals("Dense diagram core should be masked white", 255, gray[240 * w + 160])
+    }
+
+    @Test
+    fun estimatesSpineCurveShiftsAndSparesFlatPages() {
+        val gridW = 240
+        val gridH = 180
+
+        // 1. Flat straight horizontal lines -> all zero shifts
+        val flatGrid = BooleanArray(gridW * gridH)
+        for (baseY in listOf(30, 60, 90, 120, 150)) {
+            for (dy in 0..2) {
+                for (x in 15 until 225) {
+                    flatGrid[(baseY + dy) * gridW + x] = true
+                }
+            }
+        }
+        val flatShifts = PageImagePreprocessor.estimateVerticalStripShifts(flatGrid, gridW, gridH)
+        assertTrue("Flat page should keep zero shifts: ${flatShifts.toList()}", flatShifts.all { it == 0f })
+
+        // 2. Curved spine dip near right side (shifts downward by ~6 rows on rightmost strip)
+        val curvedGrid = BooleanArray(gridW * gridH)
+        for (baseY in listOf(35, 65, 95, 125)) {
+            for (x in 15 until 225) {
+                val t = (x - 120).coerceAtLeast(0).toFloat() / 105f
+                val offset = (t * t * 7f).roundToInt()
+                for (dy in 0..2) {
+                    val y = (baseY + offset + dy).coerceIn(0, gridH - 1)
+                    curvedGrid[y * gridW + x] = true
+                }
+            }
+        }
+        val curvedShifts = PageImagePreprocessor.estimateVerticalStripShifts(curvedGrid, gridW, gridH)
+        assertTrue(
+            "Curved edge should detect positive downward shift relative to center: ${curvedShifts.toList()}",
+            curvedShifts.last() >= 3f
+        )
+    }
+
+    @Test
+    fun autoDetectsTwoColumnProseWithoutScramblingComparisonTables() {
+        // 1. Auto 2-column prose (twoColumnMode = false!)
+        val twoColProse = listOf(
+            OcrLineBox("বাংলা সাহিত্যের ইতিহাস", left = 300, top = 30, right = 700, bottom = 65),
+            // Left col
+            OcrLineBox("প্রাচীন যুগের একমাত্র নির্ভরযোগ্য", left = 60, top = 110, right = 450, bottom = 140),
+            OcrLineBox("নিদর্শন চর্যাপদ বহু ভাষাবিদ", left = 60, top = 150, right = 445, bottom = 180),
+            OcrLineBox("পণ্ডিতদের গবেষণায় এটি", left = 60, top = 190, right = 440, bottom = 220),
+            OcrLineBox("প্রতিষ্ঠিত হয়েছে।", left = 60, top = 230, right = 260, bottom = 260),
+            // Right col
+            OcrLineBox("মধ্যযুগের সাহিত্যে মঙ্গলকাব্য", left = 540, top = 110, right = 940, bottom = 140),
+            OcrLineBox("ও বৈষ্ণব পদাবলির ধারা বিশেষ", left = 540, top = 150, right = 935, bottom = 180),
+            OcrLineBox("স্থান দখল করে আছে সময়ের", left = 540, top = 190, right = 930, bottom = 220),
+            OcrLineBox("সাথে সাথে এটি বিকশিত হয়।", left = 540, top = 230, right = 820, bottom = 260)
+        )
+        val proseOut = BookLayoutFormatter.formatStructuredBookLines(
+            lines = twoColProse,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+        val leftPos = proseOut.indexOf("প্রতিষ্ঠিত হয়েছে।")
+        val rightPos = proseOut.indexOf("মধ্যযুগের সাহিত্যে")
+        assertTrue("Auto 2-column should finish left col before right col:\n$proseOut", leftPos in 0 until rightPos)
+
+        // 2. Comparison Table (paired columns on same baseline) should format with " | " dividers
+        val tableBoxes = listOf(
+            OcrLineBox("উদ্ভিদ ও প্রাণী কোষের পার্থক্য", left = 260, top = 40, right = 740, bottom = 75),
+            OcrLineBox("উদ্ভিদ কোষ", left = 100, top = 110, right = 300, bottom = 140),
+            OcrLineBox("প্রাণী কোষ", left = 550, top = 110, right = 740, bottom = 140),
+            OcrLineBox("কোষ প্রাচীর থাকে", left = 100, top = 155, right = 340, bottom = 185),
+            OcrLineBox("কোষ প্রাচীর নেই", left = 550, top = 155, right = 780, bottom = 185),
+            OcrLineBox("প্লাস্টিড আছে", left = 100, top = 200, right = 290, bottom = 230),
+            OcrLineBox("প্লাস্টিড নেই", left = 550, top = 200, right = 740, bottom = 230),
+            OcrLineBox("ক্লোরোপ্লাস্ট থাকে", left = 100, top = 245, right = 340, bottom = 275),
+            OcrLineBox("সেন্ট্রোসোম থাকে", left = 550, top = 245, right = 790, bottom = 275)
+        )
+        val tableOut = BookLayoutFormatter.formatStructuredBookLines(
+            lines = tableBoxes,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+        assertTrue("Comparison table should keep pipe-aligned rows:\n$tableOut", tableOut.contains("উদ্ভিদ কোষ | প্রাণী কোষ"))
+        assertTrue("Table cells should survive postProcessOfflineText:\n$tableOut", tableOut.contains("কোষ প্রাচীর থাকে | কোষ প্রাচীর নেই"))
+    }
+
+    @Test
+    fun formatsCalloutBoxesBoardQuestionsMarksAndInlineMcqRows() {
+        val boxes = listOf(
+            // Inset callout box
+            OcrLineBox("জানা আছে কি?", left = 220, top = 40, right = 450, bottom = 70),
+            OcrLineBox("│ বিশুদ্ধ পানির pH ৭ হয়ে থাকে।", left = 220, top = 80, right = 680, bottom = 110),
+            // Board exam creative question + sub-question with trailing mark cell + 2-up MCQ
+            OcrLineBox("সৃজনশীল প্রশ্ন ১:", left = 80, top = 160, right = 320, bottom = 190),
+            OcrLineBox("[ঢাকা বোর্ড ২০২৪]", left = 80, top = 200, right = 310, bottom = 230),
+            OcrLineBox("ক. দ্রবণ কী?", left = 80, top = 245, right = 260, bottom = 275),
+            OcrLineBox("১", left = 890, top = 245, right = 910, bottom = 275),
+            OcrLineBox("ক. পানি", left = 80, top = 300, right = 220, bottom = 330),
+            OcrLineBox("খ. তেল", left = 520, top = 300, right = 660, bottom = 330),
+            OcrLineBox("গ. চিনি", left = 80, top = 340, right = 220, bottom = 370),
+            OcrLineBox("ঘ. বালি", left = 520, top = 340, right = 660, bottom = 370)
+        )
+
+        val out = BookLayoutFormatter.formatStructuredBookLines(
+            lines = boxes,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+
+        assertTrue("Callout header should be preserved:\n$out", out.contains("জানা আছে কি?"))
+        assertTrue("Box border pipe should be stripped cleanly:\n$out", out.contains("বিশুদ্ধ পানির pH ৭") && !out.contains("│"))
+        assertTrue("Board exam tag should stay intact:\n$out", out.contains("[ঢাকা বোর্ড ২০২৪]"))
+        assertTrue("Far-right mark cell should convert to [মান: ১]:\n$out", out.contains("ক. দ্রবণ কী? [মান: ১]"))
+        assertTrue("2-up inline MCQ should split onto separate lines:\n$out", out.contains("ক. পানি\nখ. তেল\nগ. চিনি\nঘ. বালি"))
+    }
+
+    @Test
+    fun appliesChemistryAndAlgebraSymbolsOnlyInScienceMathContext() {
+        val scienceRaw = "সমীকরণ: H2O + CO2 ও H2SO4 বিক্রিয়ায় x2 + y2 = z2 এবং ২৫০সেলসিয়াস তাপমাত্রায় লবন দ্রবনীয় হয়। মোট ক্ষেত্রফল 25 cm2।"
+        val scienceFixed = BookLayoutFormatter.postProcessOfflineText(scienceRaw, isBengaliMode = true)
+
+        assertTrue("Expected H₂O:\n$scienceFixed", scienceFixed.contains("H₂O"))
+        assertTrue("Expected CO₂:\n$scienceFixed", scienceFixed.contains("CO₂"))
+        assertTrue("Expected H₂SO₄:\n$scienceFixed", scienceFixed.contains("H₂SO₄"))
+        assertTrue("Expected x² + y² = z²:\n$scienceFixed", scienceFixed.contains("x² + y² = z²"))
+        assertTrue("Expected 25 cm²:\n$scienceFixed", scienceFixed.contains("25 cm²"))
+        assertTrue("Expected ২৫° সেলসিয়াস:\n$scienceFixed", scienceFixed.contains("২৫° সেলসিয়াস"))
+        assertTrue("Expected লবণ:\n$scienceFixed", scienceFixed.contains("লবণ"))
+        assertTrue("Expected দ্রবণীয়:\n$scienceFixed", scienceFixed.contains("দ্রবণীয়"))
+
+        // Non-science prose with round numbers and room/label codes like B2 must stay untouched
+        val literaryRaw = "ক্লাসের B2 কক্ষে ১০০ সেলসিয়াস নয়, সুন্দর গল্প পড়া হয়েছিল।"
+        val literaryFixed = BookLayoutFormatter.postProcessOfflineText(literaryRaw, isBengaliMode = true)
+
+        assertTrue("Room label B2 must not become B²:\n$literaryFixed", literaryFixed.contains("B2"))
+        assertTrue("Round 100 must not become 10°:\n$literaryFixed", literaryFixed.contains("১০০ সেলসিয়াস"))
+    }
+
+    @Test
+    fun stitchesMultiPageParagraphsSeamlesslyUnlessSentenceCompleteOrNewBlock() {
+        // Case 1: Incomplete sentence at end of Page 1 + continuing prose on Page 2 -> smooth join without divider
+        val stitched = BookLayoutFormatter.stitchMultiPageTexts(
+            existingText = "সেকালে আরব দেশে তিনটি লোক ছিল এবং তাহাদের প্রত্যেকের",
+            nextPageText = "একটি বিশেষ পরীক্ষা নেওয়া হইয়াছিল।",
+            nextPageNumber = 2,
+            isBengaliUi = true
+        )
+        assertTrue(
+            "Incomplete sentence should join seamlessly:\n$stitched",
+            stitched == "সেকালে আরব দেশে তিনটি লোক ছিল এবং তাহাদের প্রত্যেকের একটি বিশেষ পরীক্ষা নেওয়া হইয়াছিল।"
+        )
+
+        // Case 2: Complete sentence at end of Page 1 -> clean page divider inserted
+        val divided = BookLayoutFormatter.stitchMultiPageTexts(
+            existingText = "প্রথম পাতার গল্প এখানেই শেষ হলো।",
+            nextPageText = "দ্বিতীয় পাতায় নতুন অংশ শুরু হলো।",
+            nextPageNumber = 2,
+            isBengaliUi = true
+        )
+        assertTrue(
+            "Completed sentence should insert clean page divider:\n$divided",
+            divided.contains("--- পাতা 2 ---")
+        )
+
+        // Case 3: Incomplete line followed by a new Chapter heading -> clean page divider inserted
+        val headingDivided = BookLayoutFormatter.stitchMultiPageTexts(
+            existingText = "শেষের টীকা অংশ",
+            nextPageText = "অধ্যায় ২: পদার্থের অবস্থা",
+            nextPageNumber = 2,
+            isBengaliUi = true
+        )
+        assertTrue(
+            "New structural block should insert page divider:\n$headingDivided",
+            headingDivided.contains("--- পাতা 2 ---")
+        )
+    }
+
+    @Test
+    fun detectsSparseGeometricDiagramWhileRejectingConnectedTextBands() {
+        val w = 360
+        val h = 420
+        val gray = IntArray(w * h) { 255 }
+
+        // Top section (y=25..110): dense multi-line printed text blocks with >= 10 letter transitions per row
+        for (lineTop in listOf(30, 56, 82)) {
+            for (y in lineTop until lineTop + 11) {
+                for (x in 30 until 320) {
+                    if ((x % 12) < 6) {
+                        gray[y * w + x] = 20
+                    }
+                }
+            }
+        }
+        // Bridge text lines vertically with a faint smudge to test looksLikeTouchedTextParagraph guard
+        for (y in 40 until 90) {
+            gray[y * w + 32] = 20
+        }
+
+        // Bottom section (y=170..320, x=80..270): sparse crisp geometric triangle (2px edges)
+        fun drawThickPixel(px: Int, py: Int) {
+            for (dy in -1..1) {
+                for (dx in -1..1) {
+                    val nx = px + dx
+                    val ny = py + dy
+                    if (nx in 0 until w && ny in 0 until h) {
+                        gray[ny * w + nx] = 22
+                    }
+                }
+            }
+        }
+        for (x in 85..265) {
+            drawThickPixel(x, 315)
+        }
+        for (y in 175..315) {
+            val t = (y - 175f) / 140f
+            val leftX = (175f - t * 90f).roundToInt()
+            val rightX = (175f + t * 90f).roundToInt()
+            drawThickPixel(leftX, y)
+            drawThickPixel(rightX, y)
+        }
+
+        val detected = PageFigureExtractor.detectFigureBoxes(gray, w, h)
+        assertEquals("Expected exactly 1 geometric figure box, got $detected", 1, detected.size)
+        val fig = detected.first()
+        assertTrue("Figure top should be in triangle region (>= 140), was ${fig.top}", fig.top >= 140)
+        assertTrue("Figure bottom should cover triangle base (>= 305), was ${fig.bottom}", fig.bottom >= 305)
+    }
+
+    @Test
+    fun classifiesLineDiagramsAsSketchAndHalftonePhotosAsPhoto() {
+        val total = 120 * 120
+
+        // 1. Clean white-paper line diagram -> SKETCH
+        val sketchGray = IntArray(total) { idx ->
+            val x = idx % 120
+            val y = idx / 120
+            if (x == 60 || y == 60 || abs(x - y) <= 1) 25 else 242
+        }
+        assertEquals(FigureRenderMode.SKETCH, PageFigureExtractor.classifyFigureStyle(sketchGray))
+
+        // 2. Shaded halftone/continuous-tone photo -> PHOTO
+        val photoGray = IntArray(total) { idx ->
+            118 + (idx % 64)
+        }
+        assertEquals(FigureRenderMode.PHOTO, PageFigureExtractor.classifyFigureStyle(photoGray))
+    }
+
+    @Test
+    fun sculptSketchPixelsCarvesShadowGrainAndBridgesMicroGaps() {
+        val w = 48
+        val h = 48
+        // Uneven warm-shaded paper background (180..228)
+        val gray = IntArray(w * h) { idx ->
+            val x = idx % w
+            185 + ((x * 40) / w)
+        }
+        // Single 1px isolated dust speck at (5, 5)
+        gray[5 * w + 5] = 40
+
+        // Crisp 1px horizontal ink line at y = 24, x = 10..36 with a 1px hairline break at x = 22
+        for (x in 10..36) {
+            if (x != 22) {
+                gray[24 * w + x] = 24
+            }
+        }
+
+        val argb = PageFigureExtractor.sculptSketchPixels(gray, w, h)
+
+        val bgAlpha = (argb[40 * w + 40] ushr 24) and 0xFF
+        val dustAlpha = (argb[5 * w + 5] ushr 24) and 0xFF
+        val strokeAlpha = (argb[24 * w + 21] ushr 24) and 0xFF
+        val bridgedAlpha = (argb[24 * w + 22] ushr 24) and 0xFF
+
+        assertEquals("Shaded paper background should carve cleanly to transparent", 0, bgAlpha)
+        assertEquals("Isolated 1px dust noise speck should be despeckled", 0, dustAlpha)
+        assertTrue("Ink stroke pixel must keep strong alpha ($strokeAlpha)", strokeAlpha >= 140)
+        assertTrue("1px hairline break along stroke should be micro-bridged ($bridgedAlpha)", bridgedAlpha >= 110)
+    }
+
+    @Test
+    fun parsesUpdatesRemovesReattachesAndSanitizesInlineFigureMarkers() {
+        val raw = "উপরের অনুচ্ছেদ।\n\n[[FIG:f1a2b3c4d5e6|sketch|320x240|ত্রিভুজ]]\n\nনিচের অনুচ্ছেদ।"
+        val blocks = FigureDocumentParser.parseDocumentBlocks(raw)
+
+        assertEquals(3, blocks.size)
+        assertTrue(blocks[0] is DocumentBlock.TextBlock)
+        assertTrue(blocks[1] is DocumentBlock.FigureBlock)
+        assertTrue(blocks[2] is DocumentBlock.TextBlock)
+
+        val fig = (blocks[1] as DocumentBlock.FigureBlock).figure
+        assertEquals("f1a2b3c4d5e6", fig.id)
+        assertEquals(FigureRenderMode.SKETCH, fig.mode)
+        assertEquals("ত্রিভুজ", fig.caption)
+
+        val plainBn = FigureDocumentParser.toPlainReadableText(raw, isBengaliUi = true)
+        assertTrue("Plain BN text should show readable marker:\n$plainBn", plainBn.contains("[চিত্র: ত্রিভুজ]"))
+        assertFalse("Plain text must not leak raw marker syntax", plainBn.contains("[[FIG:"))
+
+        val toggled = FigureDocumentParser.updateFigureMode(raw, "f1a2b3c4d5e6", FigureRenderMode.PHOTO)
+        assertTrue(toggled.contains("[[FIG:f1a2b3c4d5e6|photo|320x240|ত্রিভুজ]]"))
+
+        val reattached = FigureDocumentParser.reattachFigures(raw, plainBn.replace("উপরের", "সংশোধিত"))
+        assertTrue(reattached.contains("সংশোধিত অনুচ্ছেদ।"))
+        assertTrue(reattached.contains("[[FIG:f1a2b3c4d5e6|sketch|320x240|ত্রিভুজ]]"))
+
+        val removed = FigureDocumentParser.removeFigureFromText(raw, "f1a2b3c4d5e6")
+        assertFalse(FigureDocumentParser.containsFigures(removed))
+        assertTrue(removed.contains("উপরের অনুচ্ছেদ।") && removed.contains("নিচের অনুচ্ছেদ।"))
+    }
+
+    @Test
+    fun preservesInlineFigureTokensAtExactVerticalPositionThroughBookLayoutFormatter() {
+        val figToken = "[[FIG:geom99887766|sketch|400x260|]]"
+        val boxes = listOf(
+            OcrLineBox("চিত্রটি লক্ষ্য করে নিচের প্রশ্নগুলোর উত্তর দাও।", left = 80, top = 80, right = 880, bottom = 115),
+            OcrLineBox(figToken, left = 180, top = 150, right = 580, bottom = 410, paraBreakAfter = true),
+            OcrLineBox("ক. উদ্দীপকের ত্রিভুজটির ক্ষেত্রফল নির্ণয় করো।", left = 80, top = 445, right = 840, bottom = 480)
+        )
+
+        val formatted = BookLayoutFormatter.formatStructuredBookLines(
+            lines = boxes,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+
+        val topIdx = formatted.indexOf("উত্তর দাও")
+        val figIdx = formatted.indexOf(figToken)
+        val botIdx = formatted.indexOf("ক. উদ্দীপকের")
+
+        assertTrue("Top paragraph missing:\n$formatted", topIdx >= 0)
+        assertTrue("Figure token corrupted or missing:\n$formatted", figIdx > topIdx)
+        assertTrue("Bottom question should follow figure:\n$formatted", botIdx > figIdx)
+    }
+
+    @Test
+    fun stripsTopMarginNoiseOnEnglishPagesAndLeftSideLatinDiagramGibberish() {
+        fun w(t: String, conf: Float, left: Int, top: Int, right: Int) =
+            RawOcrWord(text = t, conf = conf, left = left, top = top, right = right, bottom = top + 28)
+
+        val englishPageWithNoise = listOf(
+            RawOcrLine(listOf(w("SF", 52f, 40, 20, 80)), lineConf = 52f, left = 40, top = 20, right = 80, bottom = 48),
+            RawOcrLine(listOf(w("£", 45f, 40, 60, 65)), lineConf = 45f, left = 40, top = 60, right = 65, bottom = 88),
+            RawOcrLine(listOf(w("#", 49f, 40, 100, 65)), lineConf = 49f, left = 40, top = 100, right = 65, bottom = 128),
+            RawOcrLine(
+                listOf(
+                    w("Cristiano", 93f, 80, 160, 210),
+                    w("Ronaldo", 94f, 220, 160, 330),
+                    w("scored", 92f, 340, 160, 440),
+                    w("twio", 82f, 450, 160, 510),
+                    w("goals.", 93f, 520, 160, 610)
+                ),
+                lineConf = 90f, left = 80, top = 160, right = 610, bottom = 190
+            ),
+            RawOcrLine(
+                listOf(
+                    w("I'was", 81f, 80, 210, 150),
+                    w("watching", 92f, 160, 210, 280),
+                    w("mto", 78f, 290, 210, 340),
+                    w("the", 94f, 350, 210, 400),
+                    w("bridge.", 92f, 410, 210, 500)
+                ),
+                lineConf = 88f, left = 80, top = 210, right = 500, bottom = 240
+            )
+        )
+
+        val filteredEn = OfflineTesseractOcr.filterExtractedLines(
+            rawLines = englishPageWithNoise,
+            isBengaliMode = true,
+            twoColumnMode = false
+        )
+        val formattedEn = BookLayoutFormatter.formatStructuredBookLines(
+            lines = filteredEn,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+
+        assertFalse("Top symbol £ must be dropped:\n$formattedEn", formattedEn.contains("£"))
+        assertFalse("Top symbol # must be dropped:\n$formattedEn", formattedEn.contains("#"))
+        assertFalse("Low-conf orphan SF must be dropped:\n$formattedEn", formattedEn.contains("\nSF\n") || formattedEn.startsWith("SF"))
+        assertTrue("twio -> two:\n$formattedEn", formattedEn.contains("two goals."))
+        assertTrue("I'was -> I was and mto the -> into the:\n$formattedEn", formattedEn.contains("I was watching into the bridge."))
+
+        // Bengali line with left-edge diagram gibberish prefix
+        val bengaliWithLeftNoise = listOf(
+            RawOcrLine(
+                listOf(
+                    w("৬", 68f, 40, 100, 60),
+                    w("রও", 64f, 70, 100, 105),
+                    w("BIC", 62f, 120, 100, 170),
+                    w("La", 59f, 180, 100, 215),
+                    w("ofl", 55f, 225, 100, 265),
+                    w("gal", 60f, 275, 100, 315),
+                    w("Sell", 61f, 325, 100, 380),
+                    w("ডায়াবেটিস", 92f, 520, 100, 670),
+                    w("নিয়ন্ত্রণ", 91f, 680, 100, 810),
+                    w("করা", 93f, 820, 100, 880),
+                    w("জরুরি।", 92f, 890, 100, 960)
+                ),
+                lineConf = 78f, left = 40, top = 100, right = 960, bottom = 130
+            )
+        )
+        val filteredBn = OfflineTesseractOcr.filterExtractedLines(bengaliWithLeftNoise, isBengaliMode = true, twoColumnMode = false)
+        val formattedBn = BookLayoutFormatter.formatStructuredBookLines(filteredBn, unwrapParagraphs = true, isBengaliMode = true)
+        assertTrue("Genuine Bengali prose must survive:\n$formattedBn", formattedBn.contains("ডায়াবেটিস নিয়ন্ত্রণ করা জরুরি।"))
+        assertFalse("Left-edge gibberish BIC/ofl/gal/Sell must be trimmed:\n$formattedBn", formattedBn.contains("BIC") || formattedBn.contains("ofl") || formattedBn.contains("Sell"))
+    }
+
+    @Test
+    fun repairsSequentialEnglishListMarkersAndMisreadBengaliBullets() {
+        val mixedRearrange = listOf(
+            OcrLineBox("(a) They played together for a youth club.", left = 80, top = 80, right = 820, bottom = 110),
+            OcrLineBox("(৮) Cristiano Ronaldo once shared his story.", left = 80, top = 120, right = 820, bottom = 150),
+            OcrLineBox("(০) He revealed his gratitude.", left = 80, top = 160, right = 700, bottom = 190),
+            OcrLineBox("(৫) Years later a journalist visited Albert.", left = 80, top = 200, right = 820, bottom = 230),
+            OcrLineBox("(6) Cristiano was accepted into the Academy.", left = 80, top = 240, right = 840, bottom = 270),
+            OcrLineBox("(f) Instead of scoring he passed the ball.", left = 80, top = 280, right = 820, bottom = 310),
+            OcrLineBox("(8) In the game Cristiano scored the first goal.", left = 80, top = 320, right = 850, bottom = 350),
+            OcrLineBox("(h) This act of selflessness inspired all.", left = 80, top = 360, right = 820, bottom = 390),
+            OcrLineBox("(i) Albert smiled and replied kindly.", left = 80, top = 400, right = 780, bottom = 430),
+            OcrLineBox("0) The journalist asked how he managed it all.", left = 80, top = 440, right = 850, bottom = 470)
+        )
+
+        val formattedList = BookLayoutFormatter.formatStructuredBookLines(
+            lines = mixedRearrange,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+        assertTrue("Expected (b) repaired:\n$formattedList", formattedList.contains("(b) Cristiano"))
+        assertTrue("Expected (c) repaired:\n$formattedList", formattedList.contains("(c) He revealed"))
+        assertTrue("Expected (d) repaired:\n$formattedList", formattedList.contains("(d) Years later"))
+        assertTrue("Expected (e) repaired:\n$formattedList", formattedList.contains("(e) Cristiano"))
+        assertTrue("Expected (g) repaired:\n$formattedList", formattedList.contains("(g) In the game"))
+        assertTrue("Expected (j) repaired:\n$formattedList", formattedList.contains("(j) The journalist"))
+
+        val healthList = listOf(
+            OcrLineBox("পায়ের যত্নে করণীয়:", left = 80, top = 80, right = 420, bottom = 110),
+            OcrLineBox("• নিয়মিত পা পরিষ্কার রাখা।", left = 80, top = 120, right = 540, bottom = 150),
+            OcrLineBox("& নরম বপড় দিয়ে পা মুছে ফেলা।", left = 80, top = 160, right = 600, bottom = 190),
+            OcrLineBox("o তুকের খসখসে ভাব ও Com/Callus এড়িয়ে চলা।", left = 80, top = 200, right = 780, bottom = 230)
+        )
+        val formattedHealth = BookLayoutFormatter.formatStructuredBookLines(
+            lines = healthList,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+        assertTrue("Expected & bullet normalized:\n$formattedHealth", formattedHealth.contains("• নরম কাপড়"))
+        assertTrue("Expected o bullet and তুকের/Com/Callus normalized:\n$formattedHealth", formattedHealth.contains("• ত্বকের খসখসে ভাব ও Corn/Callus"))
+    }
+
+    @Test
+    fun repairsAssameseCharactersMedicalNonWordsAndEnglishOcrTypos() {
+        val sampleBn = "ৰাঙালি চিকিৎসায় দাতের মাংশপেশী, দাত, পেরিওডেন্টাল রোগ ও প্যাসেজ্টি হলঃ l asked them."
+        val fixedBn = BookLayoutFormatter.postProcessOfflineText(sampleBn, isBengaliMode = true)
+
+        assertTrue("Assamese ৰ -> ব:\n$fixedBn", fixedBn.contains("বাঙালি"))
+        assertTrue("দাতের -> দাঁতের & দাত -> দাঁত:\n$fixedBn", fixedBn.contains("দাঁতের") && fixedBn.contains("দাঁত,"))
+        assertTrue("মাংশপেশী -> মাংসপেশী:\n$fixedBn", fixedBn.contains("মাংসপেশী"))
+        assertTrue("পেরিওডেন্টাল -> পেরিওডন্টাল:\n$fixedBn", fixedBn.contains("পেরিওডন্টাল"))
+        assertTrue("প্যাসেজ্টি -> প্যাসেজটি:\n$fixedBn", fixedBn.contains("প্যাসেজটি"))
+        assertTrue("হলঃ -> হলো:\n$fixedBn", fixedBn.contains("হলো:"))
+        assertTrue("l asked -> I asked:\n$fixedBn", fixedBn.contains("I asked them."))
+    }
+
+    @Test
+    fun roundTripsNumberedSourcesAndWorkspaceOutputsSafely() {
+        val initialSources = NoteWorkspaceCodec.appendSourcePaths(
+            existingData = "",
+            fallbackImagePath = "/tmp/page1.jpg",
+            newPaths = listOf("/tmp/page2.jpg", "/tmp/page1.jpg", "/tmp/page3.jpg")
+        )
+        val parsedSources = NoteWorkspaceCodec.parseSourcePaths(initialSources, null)
+        assertEquals(listOf("/tmp/page1.jpg", "/tmp/page2.jpg", "/tmp/page3.jpg"), parsedSources)
+
+        val item1 = NoteOutputItem(
+            id = "out1",
+            kind = NoteOutputKind.PDF_EXPORT,
+            label = "Chapter | 1\nNotes %100.pdf",
+            filePath = "/data/outputs/note_1.pdf",
+            createdAt = 123456789L
+        )
+        val item2 = NoteOutputItem(
+            id = "out2",
+            kind = NoteOutputKind.AI_SUMMARY,
+            label = "Study Summary (AI)",
+            textContent = "Line 1 | Pipe\nLine 2 % Done",
+            createdAt = 987654321L
+        )
+        val merged = NoteWorkspaceCodec.prependOutput(listOf(item1), item2)
+        val encoded = NoteWorkspaceCodec.encodeOutputs(merged)
+        val decoded = NoteWorkspaceCodec.parseOutputs(encoded)
+
+        assertEquals(2, decoded.size)
+        assertEquals(item2, decoded[0])
+        assertEquals(item1, decoded[1])
+    }
+
+    @Test
+    fun detectsBorderedTableGridsErasesRuleLinesAndSkipsFigureExtraction() {
+        val w = 480
+        val h = 320
+        val gray = IntArray(w * h) { 255 }
+
+        val colBounds = listOf(40, 140, 260, 360, 440) // 4 columns
+        val rowBounds = listOf(40, 100, 160, 220, 280) // 4 rows
+
+        // Draw 2px grid borders
+        for (ry in rowBounds) {
+            for (dy in 0..1) {
+                for (x in colBounds.first()..colBounds.last()) {
+                    gray[(ry + dy) * w + x] = 20
+                }
+            }
+        }
+        for (cx in colBounds) {
+            for (dx in 0..1) {
+                for (y in rowBounds.first()..rowBounds.last()) {
+                    gray[y * w + cx + dx] = 20
+                }
+            }
+        }
+
+        // Draw readable letter-like ink strokes inside every cell (avoiding border lines)
+        for (r in 0 until rowBounds.lastIndex) {
+            val yTop = rowBounds[r] + 18
+            val yBot = rowBounds[r + 1] - 18
+            for (c in 0 until colBounds.lastIndex) {
+                val xStart = colBounds[c] + 14
+                val xEnd = colBounds[c + 1] - 14
+                for (x in xStart..xEnd step 6) {
+                    for (y in yTop..yBot) {
+                        gray[y * w + x] = 18
+                        gray[y * w + x + 1] = 18
+                    }
+                }
+            }
+        }
+
+        val grids = PageImagePreprocessor.detectBorderedTableGrids(gray, w, h)
+        assertEquals("Should detect exactly 1 bordered table", 1, grids.size)
+        val grid = grids[0]
+        assertEquals("Should detect 4 columns", 4, grid.columnCount)
+        assertEquals("Should detect 4 rows", 4, grid.rowCount)
+
+        // Ensure figure extractor skips bordered text table so it stays editable text+box table
+        val figures = PageFigureExtractor.detectFigureBoxes(gray, w, h)
+        assertTrue("Bordered table must NOT be converted into a non-editable FigureBox: $figures", figures.isEmpty())
+
+        // Erase rule lines for clean OCR while preserving interior character strokes
+        PageImagePreprocessor.eraseTableBorderLinesForOcr(gray, w, h, grids)
+        val erasedBorderMid = gray[100 * w + 200]
+        val erasedVertMid = gray[130 * w + 140]
+        val preservedCellInk = gray[70 * w + (colBounds[0] + 14)]
+        assertTrue("Horizontal border rule pixel should be erased ($erasedBorderMid)", erasedBorderMid >= 200)
+        assertTrue("Vertical divider pixel should be erased ($erasedVertMid)", erasedVertMid >= 200)
+        assertTrue("Interior cell text ink must remain intact ($preservedCellInk)", preservedCellInk < 50)
+    }
+
+    @Test
+    fun alignsFourColumnTablesAndParsesDocumentTableBlock() {
+        val rawBoxes = listOf(
+            OcrLineBox("পার্থক্য ও তালিকা:", left = 80, top = 40, right = 340, bottom = 72),
+            OcrLineBox("ক্রমিক", left = 80, top = 95, right = 135, bottom = 122),
+            OcrLineBox("বিষয়", left = 165, top = 95, right = 250, bottom = 122),
+            OcrLineBox("সময়", left = 290, top = 95, right = 365, bottom = 122),
+            OcrLineBox("কক্ষ", left = 400, top = 95, right = 470, bottom = 122),
+
+            OcrLineBox("১", left = 85, top = 140, right = 110, bottom = 166),
+            OcrLineBox("বাংলা", left = 165, top = 140, right = 240, bottom = 166),
+            OcrLineBox("৯:০০", left = 290, top = 140, right = 355, bottom = 166),
+            OcrLineBox("১০১", left = 400, top = 140, right = 455, bottom = 166),
+
+            OcrLineBox("২", left = 85, top = 185, right = 110, bottom = 211),
+            OcrLineBox("গণিত", left = 165, top = 185, right = 240, bottom = 211),
+            OcrLineBox("১০:৩০", left = 290, top = 185, right = 360, bottom = 211),
+            OcrLineBox("২০২", left = 400, top = 185, right = 455, bottom = 211)
+        )
+
+        val formatted = BookLayoutFormatter.formatStructuredBookLines(
+            lines = rawBoxes,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+        assertTrue("Should align 4 columns:\n$formatted", formatted.contains("ক্রমিক | বিষয় | সময় | কক্ষ"))
+        assertTrue("Row 1 should align 4 columns:\n$formatted", formatted.contains("১ | বাংলা | ৯:০০ | ১০১"))
+        assertTrue("Row 2 should align 4 columns:\n$formatted", formatted.contains("২ | গণিত | ১০:৩০ | ২০২"))
+
+        val blocks = FigureDocumentParser.parseDocumentBlocks(formatted)
+        val tableBlock = blocks.filterIsInstance<DocumentBlock.TableBlock>().firstOrNull()
+        assertTrue("Expected DocumentBlock.TableBlock in parsed blocks:\n$blocks", tableBlock != null)
+        assertEquals(3, tableBlock!!.rows.size)
+        assertEquals(4, tableBlock.rows[0].size)
+        assertEquals("গণিত", tableBlock.rows[2][1])
+    }
+
+    @Test
+    fun formatsMixedZonesFillInBlanksFlowArrowsAndRefinesLatinLines() {
+        val mixedBoxes = listOf(
+            OcrLineBox("নিচের অংশটুকু মনোযোগ দিয়ে পড়ো এবং শূন্যস্থান পূরণ করো।", left = 80, top = 50, right = 880, bottom = 82),
+            OcrLineBox("১. মানুষের দেহে ____ টি হাড় থাকে।", left = 80, top = 115, right = 680, bottom = 145),
+            OcrLineBox("২. পানি হলো হাইড্রোজেন ও অক্সিজেনের .... যৌগ।", left = 80, top = 158, right = 740, bottom = 188),
+            OcrLineBox("তাপ->বাষ্প=>মেঘ", left = 80, top = 220, right = 480, bottom = 250)
+        )
+
+        val formatted = BookLayoutFormatter.formatStructuredBookLines(
+            lines = mixedBoxes,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+        assertTrue("Fill-in underscores must normalize to ______:\n$formatted", formatted.contains("দেহে ______ টি"))
+        assertTrue("Fill-in dots must normalize to ______:\n$formatted", formatted.contains("অক্সিজেনের ______ যৌগ"))
+        assertTrue("Flowchart arrows must stay separated neatly:\n$formatted", formatted.contains("তাপ → বাষ্প ⇒ মেঘ"))
+
+        // Duplicate running header + page number should be stripped on stitch
+        val page1 = "জীববিজ্ঞান\n\nকোষ হলো জীবদেহের গঠন ও কাজের একক।"
+        val page2 = "জীববিজ্ঞান\nপৃষ্ঠা ১২\nনতুন অধ্যায়ে টিস্যু সম্পর্কে আলোচনা করা হয়েছে।"
+        val stitched = BookLayoutFormatter.stitchMultiPageTexts(page1, page2, nextPageNumber = 2, isBengaliUi = true)
+        assertFalse("Duplicate top header should be stripped on page 2:\n$stitched", stitched.contains("পৃষ্ঠা ১২"))
+        assertTrue("Page 2 body content must remain:\n$stitched", stitched.contains("নতুন অধ্যায়ে টিস্যু"))
+
+        // Dual-engine Latin refinement replaces pure-Latin Tesseract line while keeping Bengali intact
+        val tessLines = listOf(
+            OcrLineBox("১. নিচের ইংরেজি বাক্যটি পড়ো:", left = 80, top = 60, right = 540, bottom = 92),
+            OcrLineBox("(b) Cristlano Ronaldu owcd his succcss to Albert.", left = 80, top = 110, right = 780, bottom = 140)
+        )
+        val mlKitLatin = listOf(
+            OcrLineBox("Cristiano Ronaldo owed his success to Albert.", left = 82, top = 111, right = 775, bottom = 139)
+        )
+        val merged = OfflineTesseractOcr.mergeDualEngineLatinLines(tessLines, mlKitLatin)
+        assertEquals("১. নিচের ইংরেজি বাক্যটি পড়ো:", merged[0].text)
+        assertEquals("(b) Cristiano Ronaldo owed his success to Albert.", merged[1].text)
+    }
 }
+
 

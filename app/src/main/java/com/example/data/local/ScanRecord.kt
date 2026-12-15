@@ -25,5 +25,7 @@ data class ScanRecord(
     val extractedText: String,
     val mode: String,
     val imagePath: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val sourcePathsData: String = "",
+    val outputsData: String = ""
 )

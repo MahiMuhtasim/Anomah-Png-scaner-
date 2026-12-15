@@ -1,5 +1,6 @@
 package com.example.data.ocr
 
+import com.example.data.local.FigureDocumentParser
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -18,7 +19,9 @@ enum class DetectedPageLayout {
     GLOSSARY_VOCAB,
     LETTER_NOTICE,
     TABLE_OF_CONTENTS,
-    QUOTE_CITATION
+    QUOTE_CITATION,
+    TABLE_CHART,
+    CALLOUT_BOX
 }
 
 /**
@@ -66,6 +69,20 @@ object BookLayoutPatternEngine {
         RegexOption.IGNORE_CASE
     )
 
+    private val CALLOUT_BOX_HEADER_REGEX = Regex(
+        "^(?:জানা\\s*আছে\\s*কি|জেনে\\s*রাখো|জেনে\\s*রাখ|মনে\\s*রেখো|মনে\\s*রাখবে|তোমার\\s*কাজ|একক\\s*কাজ|দলীয়\\s*কাজ|দলীয়\\s*কাজ|নিজে\\s*করো|বিশেষ\\s*তথ্য|Did\\s+You\\s+Know|Think\\s+About\\s+It|Key\\s+Idea|Fact\\s+File|Quick\\s+Tip|Try\\s+It)\\s*[?:ঃ.\\-–]*.*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val TABLE_HEADING_CUE_REGEX = Regex(
+        ".*(?:পার্থক্য|তুলনা|তালিকা|ছক|সময়সূচি|সময়সূচি|রুটিন|শব্দার্থ|প্রতিশব্দ|বিপরীত\\s*শব্দ|Comparison|Difference|Table|Schedule|Chart|Word\\s*meaning|Synonym|Antonym).*",
+        RegexOption.IGNORE_CASE
+    )
+    private val BOARD_EXAM_TAG_REGEX = Regex(
+        "^(?:[\\[\\(].*(?:বোর্ড|বো\\.|Board|D\\.B\\.|R\\.B\\.|C\\.B\\.|মান\\s*[:ঃ-]|Marks\\s*[:ঃ-]).*[\\]\\)])$",
+        RegexOption.IGNORE_CASE
+    )
+    private val BOX_BORDER_EDGE_PIPE_REGEX = Regex("^[|│║]+\\s*|\\s*[|│║]+$")
+
     // =========================================================================
     // Group 2 (Rules 17-28): Science, Math, Theorem & Q&A Study Patterns
     // =========================================================================
@@ -74,15 +91,19 @@ object BookLayoutPatternEngine {
         RegexOption.IGNORE_CASE
     )
     private val EQUATION_STANDALONE_REGEX = Regex(
-        "^(?:[A-Za-z0-9\u0980-\u09FF()\\[\\]{}+\\-*/^°₂₃₄\\s]{1,28}(?:=|→|⇌|⇒|≤|≥)[A-Za-z0-9\u0980-\u09FF()\\[\\]{}+\\-*/^°₂₃₄\\s]{1,28})$"
+        "^(?:[A-Za-z0-9\u0980-\u09FF()\\[\\]{}+\\-*/^°₂₃₄²³\\s]{1,28}(?:=|→|⇌|⇒|≤|≥)[A-Za-z0-9\u0980-\u09FF()\\[\\]{}+\\-*/^°₂₃₄²³\\s]{1,28})$"
     )
     private val QA_PREFIX_REGEX = Regex(
-        "^(?:প্রশ্ন|প্রঃ|প্র\\.|উত্তর|উঃ|উ\\.|সমাধান|সৃজনশীল\\s*প্রশ্ন|উদ্দীপক|Q(?:uestion)?\\s*[0-9\u09E6-\u09EF]*|Ans(?:wer)?|Sol(?:ution)?)\\s*[.):ঃ\\-–]+\\s*.*$",
+        "^(?:প্রশ্ন|প্রঃ|প্র\\.|উত্তর|উঃ|উ\\.|সমাধান|সৃজনশীল\\s*প্রশ্ন|উদ্দীপক|Q(?:uestion)?\\s*[0-9\u09E6-\u09EF]*|Ans(?:wer)?|Sol(?:ution)?)\\s*[.):ঃ\\-–]*\\s*.*$",
         RegexOption.IGNORE_CASE
     )
     private val SUB_QUESTION_MCQ_REGEX = Regex(
         "^(?:[কখগঘঙচ]\\s*[).।:]|\\([কখগঘঙচa-dA-DiIvVxX]+\\)|[a-dA-D]\\s*[).])\\s+\\S+.*$"
     )
+    private val INLINE_MULTI_MCQ_SPLIT_REGEX = Regex(
+        "(?<=\\S)\\s{2,}(?=(?:[খগঘঙচ]\\s*[).।:]|\\([খগঘঙচb-dB-D]\\)|[b-dB-D]\\s*[).])\\s+\\S)"
+    )
+    private val TRAILING_MARKS_CELL_REGEX = Regex("^[0-9\u09E6-\u09EF]{1,2}$")
 
     // =========================================================================
     // Group 3 (Rules 29-40): Lists, Roman Outlines, TOC, Glossary & Key-Value
@@ -94,8 +115,9 @@ object BookLayoutPatternEngine {
         "^(?:(?:[ivxIVX]{1,4})[.)]|\\([ivxIVX]{1,4}\\))\\s+\\S+.*$"
     )
     private val SYMBOL_BULLET_MARKER_REGEX = Regex(
-        "^(?:[•▪▸▹►➤➢➣✓✔★☆]|[-–]\\s+)\\s*\\S+.*$"
+        "^(?:[•▪▸▹►➤➢➣✓✔★☆○◦●▫◆◇❖&]|[-–]\\s+)\\s*\\S+.*$|^(?:o\\s+[\u0980-\u09FF].*)$"
     )
+    private val MISREAD_BULLET_PREFIX_BN_REGEX = Regex("^[&o○◦●▪▫◆◇❖]\\s+(?=[\u0980-\u09FF])")
     private val GLOSSARY_PAIR_REGEX = Regex(
         "^[\u0980-\u09FFA-Za-z(),'\\s]{2,26}\\s+(?:—|–|=)\\s+\\S+.*$"
     )
@@ -153,45 +175,435 @@ object BookLayoutPatternEngine {
     private val STRAY_LEADING_SPECK_BULLET_REGEX = Regex("^[•·.,'\"`]+\\s+(?=[\u0980-\u09FFA-Za-z0-9])")
     private val YEAR_NUMBER_LINE_START_REGEX = Regex("^(?:19|20|১৯|২০)[0-9\u09E6-\u09EF]{2}\\s+.*$")
 
+    private val FLOW_ARROW_LINE_REGEX = Regex("^.*(?:→|⇒|↓).*$")
+
+    private data class RowGroup(
+        val box: OcrLineBox,
+        val cells: List<OcrLineBox>,
+        val rawWords: List<OcrLineBox> = cells,
+        val isTableRow: Boolean = false
+    )
+
+    /**
+     * Checks whether a leading line of page N+1 starts a distinct new structural block
+     * (heading, question, MCQ option, table row, science definition, letter header, list item)
+     * rather than continuing an incomplete sentence from page N.
+     */
+    fun startsDistinctStructuralBlock(firstLine: String): Boolean {
+        val t = firstLine.trim()
+        if (t.isEmpty()) return false
+        if (FigureDocumentParser.isStandaloneFigureToken(t)) return true
+        return CHAPTER_HEADING_REGEX.matches(t) ||
+            NOTICE_BANNER_REGEX.matches(t) ||
+            QA_PREFIX_REGEX.matches(t) ||
+            SUB_QUESTION_MCQ_REGEX.matches(t) ||
+            SCIENCE_BLOCK_PREFIX_REGEX.matches(t) ||
+            CALLOUT_BOX_HEADER_REGEX.matches(t) ||
+            NOTE_CALLOUT_REGEX.matches(t) ||
+            LETTER_HEADER_REGEX.matches(t) ||
+            LETTER_CLOSING_REGEX.matches(t) ||
+            FOOTNOTE_LINE_REGEX.matches(t) ||
+            PURE_PAGE_NUMBER_REGEX.matches(t) ||
+            BOARD_EXAM_TAG_REGEX.matches(t) ||
+            (NUMBERED_LIST_MARKER_REGEX.matches(t) && !YEAR_NUMBER_LINE_START_REGEX.matches(t)) ||
+            ROMAN_LIST_MARKER_REGEX.matches(t) ||
+            SYMBOL_BULLET_MARKER_REGEX.matches(t) ||
+            t.contains(" | ")
+    }
+
     /**
      * Rule 65: Merges fragments sitting on the exact same vertical baseline row before layout analysis.
      */
-    fun mergeSameRowFragments(lines: List<OcrLineBox>, medianH: Float): List<OcrLineBox> {
+    fun mergeSameRowFragments(
+        lines: List<OcrLineBox>,
+        medianH: Float,
+        detectedTables: List<PageImagePreprocessor.TableGridRect> = emptyList()
+    ): List<OcrLineBox> =
+        buildRowGroups(lines, medianH, isBengaliMode = true, detectedTables = detectedTables).map { it.box }
+
+    private fun buildRowGroups(
+        lines: List<OcrLineBox>,
+        medianH: Float,
+        isBengaliMode: Boolean,
+        detectedTables: List<PageImagePreprocessor.TableGridRect> = emptyList()
+    ): List<RowGroup> {
         val sorted = lines.sortedWith(
             compareBy<OcrLineBox>(
                 { (it.centerY / (medianH * 0.55f)).roundToInt() },
                 { it.left }
             )
         )
-        val rows = mutableListOf<OcrLineBox>()
+        val rawClusters = mutableListOf<MutableList<OcrLineBox>>()
         for (line in sorted) {
-            val last = rows.lastOrNull()
-            if (last != null && abs(last.centerY - line.centerY) < medianH * 0.45f) {
-                val hGap = line.left - last.right
-                val sep = if (hGap > medianH * 1.6f) "   " else " "
-                rows[rows.lastIndex] = OcrLineBox(
-                    text = "${last.text.trim()}$sep${line.text.trim()}",
-                    left = minOf(last.left, line.left),
-                    top = minOf(last.top, line.top),
-                    right = maxOf(last.right, line.right),
-                    bottom = maxOf(last.bottom, line.bottom),
-                    paraBreakAfter = line.paraBreakAfter
-                )
+            if (FigureDocumentParser.isStandaloneFigureToken(line.text)) {
+                rawClusters.add(mutableListOf(line))
+                continue
+            }
+            val lastCluster = rawClusters.lastOrNull()
+            val last = lastCluster?.lastOrNull()
+            if (last != null &&
+                !FigureDocumentParser.isStandaloneFigureToken(last.text) &&
+                abs(last.centerY - line.centerY) < medianH * 0.45f
+            ) {
+                lastCluster.add(line)
             } else {
-                rows.add(line)
+                rawClusters.add(mutableListOf(line))
             }
         }
-        return rows
+
+        val initialRows = mutableListOf<RowGroup>()
+        for (cluster in rawClusters) {
+            if (cluster.size == 1 && FigureDocumentParser.isStandaloneFigureToken(cluster[0].text)) {
+                initialRows.add(RowGroup(box = cluster[0], cells = cluster))
+                continue
+            }
+            cluster.sortBy { it.left }
+            // Check 1: Creative sub-question with far-right marks digit cell ("ক. দ্রবণ কী?    ১")
+            if (cluster.size == 2) {
+                val leftCell = cluster[0]
+                val rightCell = cluster[1]
+                val hGap = rightCell.left - leftCell.right
+                val rightText = rightCell.text.trim()
+                val leftText = leftCell.text.trim()
+                if (hGap > medianH * 1.8f &&
+                    TRAILING_MARKS_CELL_REGEX.matches(rightText) &&
+                    (SUB_QUESTION_MCQ_REGEX.matches(leftText) || QA_PREFIX_REGEX.matches(leftText))
+                ) {
+                    val markTag = if (isBengaliMode) "[মান: $rightText]" else "[Marks: $rightText]"
+                    val mergedBox = OcrLineBox(
+                        text = "$leftText $markTag",
+                        left = leftCell.left,
+                        top = minOf(leftCell.top, rightCell.top),
+                        right = rightCell.right,
+                        bottom = maxOf(leftCell.bottom, rightCell.bottom),
+                        paraBreakAfter = rightCell.paraBreakAfter
+                    )
+                    initialRows.add(RowGroup(box = mergedBox, cells = listOf(mergedBox)))
+                    continue
+                }
+            }
+
+            // Identify if this horizontal cluster sits inside a detected bordered table grid
+            val clusterTop = cluster.minOf { it.top }
+            val clusterBot = cluster.maxOf { it.bottom }
+            val clusterCenterY = (clusterTop + clusterBot) / 2
+            val clusterLeft = cluster.minOf { it.left }
+            val clusterRight = cluster.maxOf { it.right }
+            val enclosingTable = detectedTables.firstOrNull { t ->
+                clusterCenterY in t.top..t.bottom &&
+                    clusterRight > t.left &&
+                    clusterLeft < t.right
+            }
+            val innerDividers = enclosingTable?.colBoundaries?.drop(1)?.dropLast(1).orEmpty()
+
+            // Build combined text preserving wide column gaps (or crossed table grid column boundaries)
+            val sb = StringBuilder()
+            val wideCells = mutableListOf<OcrLineBox>()
+            var curCell = cluster[0]
+            sb.append(cluster[0].text.trim())
+            for (k in 1 until cluster.size) {
+                val prev = cluster[k - 1]
+                val curr = cluster[k]
+                val gap = curr.left - prev.right
+                val crossesGridDivider = innerDividers.any { divX ->
+                    prev.centerX < divX && curr.centerX > divX
+                }
+                if (gap > medianH * 1.45f || crossesGridDivider) {
+                    wideCells.add(curCell)
+                    curCell = curr
+                    sb.append("   ").append(curr.text.trim())
+                } else {
+                    curCell = OcrLineBox(
+                        text = "${curCell.text.trim()} ${curr.text.trim()}",
+                        left = minOf(curCell.left, curr.left),
+                        top = minOf(curCell.top, curr.top),
+                        right = maxOf(curCell.right, curr.right),
+                        bottom = maxOf(curCell.bottom, curr.bottom),
+                        paraBreakAfter = curr.paraBreakAfter
+                    )
+                    sb.append(' ').append(curr.text.trim())
+                }
+            }
+            wideCells.add(curCell)
+
+            val combinedText = sb.toString().trim()
+            val fullBox = OcrLineBox(
+                text = combinedText,
+                left = cluster.minOf { it.left },
+                top = cluster.minOf { it.top },
+                right = cluster.maxOf { it.right },
+                bottom = cluster.maxOf { it.bottom },
+                paraBreakAfter = cluster.last().paraBreakAfter
+            )
+
+            // Check 2: 2-up inline MCQ row ("ক. পানি   খ. তেল" or "(a) Acid   (b) Base") -> split onto separate rows
+            if (enclosingTable == null &&
+                SUB_QUESTION_MCQ_REGEX.matches(combinedText) &&
+                INLINE_MULTI_MCQ_SPLIT_REGEX.containsMatchIn(combinedText)
+            ) {
+                val parts = combinedText.split(INLINE_MULTI_MCQ_SPLIT_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
+                if (parts.size >= 2) {
+                    val span = (fullBox.right - fullBox.left).coerceAtLeast(parts.size * 20)
+                    val partW = span / parts.size
+                    parts.forEachIndexed { idx, part ->
+                        val pLeft = fullBox.left + idx * partW
+                        val pRight = if (idx == parts.lastIndex) fullBox.right else pLeft + partW - 8
+                        val splitBox = OcrLineBox(
+                            text = part,
+                            left = pLeft,
+                            top = fullBox.top,
+                            right = pRight,
+                            bottom = fullBox.bottom,
+                            paraBreakAfter = if (idx == parts.lastIndex) fullBox.paraBreakAfter else false
+                        )
+                        initialRows.add(RowGroup(box = splitBox, cells = listOf(splitBox)))
+                    }
+                    continue
+                }
+            }
+
+            initialRows.add(RowGroup(box = fullBox, cells = wideCells, rawWords = cluster.toList()))
+        }
+
+        // Check 3: Aligned multi-column Comparison Tables / Data Grids (2, 3, 4+ columns)
+        return markAlignedTableRows(initialRows, medianH, detectedTables)
+    }
+
+    private fun markAlignedTableRows(
+        rows: List<RowGroup>,
+        medianH: Float,
+        detectedTables: List<PageImagePreprocessor.TableGridRect>
+    ): List<RowGroup> {
+        val resultRows = rows.toMutableList()
+        val handledIndices = HashSet<Int>()
+
+        // Pass A: Deterministic mapping for physically bordered tables detected from grid lines
+        for (table in detectedTables) {
+            val cols = table.columnCount
+            if (cols < 2) continue
+            val inTableIndices = resultRows.indices.filter { idx ->
+                val b = resultRows[idx].box
+                b.centerY.roundToInt() in table.top..table.bottom &&
+                    b.right > table.left &&
+                    b.left < table.right &&
+                    !FigureDocumentParser.isStandaloneFigureToken(b.text)
+            }
+            val multiCellHits = inTableIndices.count { resultRows[it].cells.size >= 2 }
+            if (inTableIndices.size >= 2 && multiCellHits >= 2) {
+                for (idx in inTableIndices) {
+                    val rg = resultRows[idx]
+                    val buckets = Array(cols) { StringBuilder() }
+                    for (cell in rg.cells) {
+                        val cx = cell.centerX.roundToInt()
+                        var colIdx = (0 until cols).firstOrNull { c ->
+                            cx >= table.colBoundaries[c] && cx <= table.colBoundaries[c + 1]
+                        }
+                        if (colIdx == null) {
+                            colIdx = if (cx < table.colBoundaries.first()) 0 else cols - 1
+                        }
+                        val cleanedCell = BOX_BORDER_EDGE_PIPE_REGEX.replace(cell.text.trim(), "").trim()
+                        if (cleanedCell.isNotEmpty()) {
+                            if (buckets[colIdx].isNotEmpty()) buckets[colIdx].append(' ')
+                            buckets[colIdx].append(cleanedCell)
+                        }
+                    }
+                    val nonBlankCols = buckets.count { it.isNotEmpty() }
+                    if (nonBlankCols >= 2 || rg.cells.size >= 2) {
+                        val pipeJoined = buckets.joinToString(" | ") { it.toString().trim() }
+                        resultRows[idx] = rg.copy(
+                            box = rg.box.copy(text = pipeJoined),
+                            isTableRow = true
+                        )
+                        handledIndices.add(idx)
+                    }
+                }
+            }
+        }
+
+        // Pass B: Geometry-based N-column alignment (2, 3, 4+ columns) for borderless or unboxed tables
+        val tocDotLeaderRegex = Regex("(?:\\.{3,}|…{2,}|·{3,})")
+        val hasMultiColGridCue = resultRows.count { row ->
+            row.cells.size >= 3 && !tocDotLeaderRegex.containsMatchIn(row.box.text)
+        } >= 2
+        val candidateIndices = resultRows.indices.filter { idx ->
+            if (idx in handledIndices) return@filter false
+            val r = resultRows[idx]
+            val isRealToc = tocDotLeaderRegex.containsMatchIn(r.box.text) ||
+                (!hasMultiColGridCue && r.cells.size == 2 && TOC_LINE_REGEX.matches(r.box.text))
+            r.cells.size >= 2 &&
+                !isRealToc &&
+                !SUB_QUESTION_MCQ_REGEX.matches(r.box.text)
+        }
+        val hasTableCue = resultRows.any { TABLE_HEADING_CUE_REGEX.matches(it.box.text.trim()) } ||
+            candidateIndices.count { resultRows[it].cells.size >= 3 } >= 2
+        val minRequiredRows = if (hasTableCue) 2 else 3
+        if (candidateIndices.size < minRequiredRows) return resultRows
+
+        // Pick dominant multi-column arity (preferring >= 3 columns when present at least twice)
+        val colCountFreq = candidateIndices.groupingBy { resultRows[it].cells.size }.eachCount()
+        val targetCols = colCountFreq.entries
+            .filter { it.value >= 2 }
+            .maxWithOrNull(compareBy<Map.Entry<Int, Int>>({ it.key >= 3 }, { it.value }, { it.key }))
+            ?.key
+            ?: colCountFreq.maxByOrNull { it.value }?.key
+            ?: 2
+
+        val fullArityRows = candidateIndices.filter { resultRows[it].cells.size == targetCols }
+        val anchorSourceRows = if (fullArityRows.size >= 2) fullArityRows else candidateIndices
+
+        val colAnchors = (0 until targetCols).mapNotNull { col ->
+            val lefts = anchorSourceRows.mapNotNull { idx ->
+                resultRows[idx].cells.getOrNull(col)?.left
+            }.sorted()
+            if (lefts.isEmpty()) null else lefts[lefts.size / 2]
+        }
+        if (colAnchors.size < 2) return resultRows
+
+        // Ensure column anchors are genuinely separated left-to-right
+        for (c in 1 until colAnchors.size) {
+            if (colAnchors[c] - colAnchors[c - 1] < medianH * 1.15f) {
+                return resultRows
+            }
+        }
+
+        val alignedIndices = candidateIndices.filter { idx ->
+            val rg = resultRows[idx]
+            val cells = rg.cells
+            when {
+                cells.size == colAnchors.size -> {
+                    val noRightBleed = (0 until colAnchors.lastIndex).all { c ->
+                        cells[c].right <= colAnchors[c + 1] + medianH * 0.95f
+                    }
+                    val leftsAligned = (1 until colAnchors.size).all { c ->
+                        abs(cells[c].left - colAnchors[c]) <= medianH * 4.8f
+                    }
+                    noRightBleed && leftsAligned
+                }
+                rg.rawWords.size >= colAnchors.size -> {
+                    bucketRawWordsToAnchors(rg.rawWords, colAnchors, medianH) != null
+                }
+                cells.size in 2 until colAnchors.size -> {
+                    val matchedAnchors = cells.map { cell ->
+                        colAnchors.indices.minByOrNull { c -> abs(cell.left - colAnchors[c]) } ?: 0
+                    }
+                    matchedAnchors.distinct().size == cells.size &&
+                        cells.indices.all { i ->
+                            abs(cells[i].left - colAnchors[matchedAnchors[i]]) <= medianH * 4.2f
+                        }
+                }
+                else -> false
+            }
+        }.toSet()
+
+        if (alignedIndices.size < minRequiredRows) return resultRows
+
+        val minAlignedIdx = alignedIndices.minOrNull() ?: 0
+        val maxAlignedIdx = alignedIndices.maxOrNull() ?: resultRows.lastIndex
+        val finalAligned = alignedIndices.toMutableSet()
+
+        // Recover tight-gap header/adjacent rows whose raw boxes cleanly align onto colAnchors
+        for (idx in resultRows.indices) {
+            if (idx in handledIndices || idx in finalAligned) continue
+            if (idx < minAlignedIdx - 2 || idx > maxAlignedIdx + 2) continue
+            val rg = resultRows[idx]
+            if (rg.rawWords.size < colAnchors.size || TOC_LINE_REGEX.matches(rg.box.text)) continue
+            val nearestAligned = alignedIndices.minByOrNull { a -> abs(a - idx) } ?: continue
+            val vDist = if (idx < nearestAligned) {
+                resultRows[nearestAligned].box.top - rg.box.bottom
+            } else {
+                rg.box.top - resultRows[nearestAligned].box.bottom
+            }
+            if (vDist > medianH * 3.5f) continue
+
+            val splitText = bucketRawWordsToAnchors(rg.rawWords, colAnchors, medianH)
+            if (splitText != null) {
+                resultRows[idx] = rg.copy(
+                    box = rg.box.copy(text = splitText),
+                    isTableRow = true
+                )
+                finalAligned.add(idx)
+            }
+        }
+
+        for (idx in alignedIndices) {
+            val rg = resultRows[idx]
+            val cells = rg.cells
+            val rawSplit = if (rg.rawWords.size >= colAnchors.size && cells.size < colAnchors.size) {
+                bucketRawWordsToAnchors(rg.rawWords, colAnchors, medianH)
+            } else {
+                null
+            }
+            val normalizedRowText = when {
+                rawSplit != null -> rawSplit
+                cells.size == colAnchors.size -> cells.joinToString(" | ") {
+                    BOX_BORDER_EDGE_PIPE_REGEX.replace(it.text.trim(), "").trim()
+                }
+                else -> {
+                    val buckets = Array(colAnchors.size) { "" }
+                    for (cell in cells) {
+                        val bestCol = colAnchors.indices.minByOrNull { c -> abs(cell.left - colAnchors[c]) } ?: 0
+                        val cleaned = BOX_BORDER_EDGE_PIPE_REGEX.replace(cell.text.trim(), "").trim()
+                        buckets[bestCol] = if (buckets[bestCol].isEmpty()) cleaned else "${buckets[bestCol]} $cleaned"
+                    }
+                    buckets.joinToString(" | ")
+                }
+            }
+            resultRows[idx] = rg.copy(
+                box = rg.box.copy(text = normalizedRowText),
+                isTableRow = true
+            )
+        }
+        return resultRows
+    }
+
+    private fun bucketRawWordsToAnchors(
+        rawWords: List<OcrLineBox>,
+        colAnchors: List<Int>,
+        medianH: Float
+    ): String? {
+        if (rawWords.size < colAnchors.size) return null
+        val bucketHit = IntArray(colAnchors.size)
+        val buckets = Array(colAnchors.size) { StringBuilder() }
+        for (word in rawWords) {
+            val c = colAnchors.indices.lastOrNull { idxC ->
+                word.left >= colAnchors[idxC] - medianH * 1.2f
+            } ?: 0
+            if (c < colAnchors.lastIndex && word.right > colAnchors[c + 1] + medianH * 0.5f) {
+                return null
+            }
+            val cleaned = BOX_BORDER_EDGE_PIPE_REGEX.replace(word.text.trim(), "").trim()
+            if (cleaned.isNotEmpty()) {
+                if (buckets[c].isNotEmpty()) buckets[c].append(' ')
+                buckets[c].append(cleaned)
+                bucketHit[c]++
+            }
+        }
+        return if (bucketHit.count { it > 0 } == colAnchors.size) {
+            buckets.joinToString(" | ") { it.toString().trim() }
+        } else {
+            null
+        }
     }
 
     /**
-     * Classifies the dominant page layout across 11 professional Bengali & English document types.
+     * Classifies the dominant page layout across 13 professional Bengali & English document types.
      * Prioritizes PROSE_STORY whenever uncertain so stories & prose never get fake bullets or broken lines.
      */
-    fun detectPageLayout(rows: List<OcrLineBox>, bodyLeft: Int, bodyRight: Int, medianH: Float): DetectedPageLayout {
-        if (rows.size < 3) return DetectedPageLayout.PROSE_STORY
+    fun detectPageLayout(rows: List<OcrLineBox>, bodyLeft: Int, bodyRight: Int, medianH: Float): DetectedPageLayout =
+        detectPageLayoutInternal(rows.map { RowGroup(it, listOf(it)) }, bodyLeft, bodyRight, medianH)
+
+    private fun detectPageLayoutInternal(
+        groups: List<RowGroup>,
+        bodyLeft: Int,
+        bodyRight: Int,
+        medianH: Float
+    ): DetectedPageLayout {
+        if (groups.size < 3) return DetectedPageLayout.PROSE_STORY
         val bodySpan = (bodyRight - bodyLeft).coerceAtLeast(medianH.roundToInt() * 4)
 
+        var tableHits = 0
+        var calloutHits = 0
+        var insetBoxHits = 0
         var qaHits = 0
         var mcqHits = 0
         var scienceHits = 0
@@ -209,8 +621,19 @@ object BookLayoutPatternEngine {
         var linesWithSentenceStop = 0
         var shortTerminalStopLines = 0
 
-        for (row in rows) {
+        for (rg in groups) {
+            val row = rg.box
             val t = row.text.trim()
+            if (FigureDocumentParser.isStandaloneFigureToken(t)) continue
+            if (rg.isTableRow) tableHits++
+            if (CALLOUT_BOX_HEADER_REGEX.matches(t)) calloutHits++
+            if ((row.left - bodyLeft) > medianH * 0.9f &&
+                (bodyRight - row.right) > medianH * 0.9f &&
+                row.width < bodySpan * 0.78f &&
+                !SENTENCE_STOP_END_REGEX.matches(t)
+            ) {
+                insetBoxHits++
+            }
             if (QA_PREFIX_REGEX.matches(t)) qaHits++
             if (SUB_QUESTION_MCQ_REGEX.matches(t)) mcqHits++
             if (SCIENCE_BLOCK_PREFIX_REGEX.matches(t)) scienceHits++
@@ -219,7 +642,8 @@ object BookLayoutPatternEngine {
                 !SCIENCE_BLOCK_PREFIX_REGEX.matches(t) &&
                 !KEY_VALUE_FORM_REGEX.matches(t) &&
                 !LETTER_HEADER_REGEX.matches(t) &&
-                !NOTE_CALLOUT_REGEX.matches(t)
+                !NOTE_CALLOUT_REGEX.matches(t) &&
+                !CALLOUT_BOX_HEADER_REGEX.matches(t)
             ) {
                 speakerHits++
             }
@@ -256,7 +680,7 @@ object BookLayoutPatternEngine {
             }
         }
 
-        val total = rows.size.toFloat()
+        val total = groups.size.toFloat()
         val tocRatio = tocHits / total
         val qaRatio = (qaHits + mcqHits) / total
         val speakerRatio = speakerHits / total
@@ -266,6 +690,7 @@ object BookLayoutPatternEngine {
         val stopFreeRatio = 1f - (linesWithSentenceStop / total)
 
         return when {
+            tableHits >= 3 && (tableHits / total) >= 0.45f -> DetectedPageLayout.TABLE_CHART
             tocHits >= 3 && tocRatio >= 0.45f -> DetectedPageLayout.TABLE_OF_CONTENTS
             letterHeaderHits >= 2 ||
                 (letterHeaderHits >= 1 && letterClosingHits >= 1) ||
@@ -273,11 +698,12 @@ object BookLayoutPatternEngine {
             mcqHits >= 3 || (qaHits >= 1 && mcqHits >= 2) -> DetectedPageLayout.EXAM_MCQ
             qaHits >= 2 && qaRatio >= 0.20f -> DetectedPageLayout.QA_STUDY_NOTES
             scienceHits >= 2 -> DetectedPageLayout.SCIENCE_DEFINITION_FORMULA
+            calloutHits >= 1 && (insetBoxHits >= 2 || groups.size <= 8) -> DetectedPageLayout.CALLOUT_BOX
             glossaryHits >= 3 && glossaryRatio >= 0.45f && longFilledLines <= 1 -> DetectedPageLayout.GLOSSARY_VOCAB
             speakerHits >= 3 && speakerRatio >= 0.30f -> DetectedPageLayout.DIALOGUE_SCRIPT
             (listHits + mcqHits) >= 3 && listRatio >= 0.35f -> DetectedPageLayout.STRUCTURED_LIST
-            quoteLines >= 2 && quoteAttributionHits >= 1 && rows.size <= 12 -> DetectedPageLayout.QUOTE_CITATION
-            rows.size >= 5 && listHits <= 1 && mcqHits <= 1 && (
+            quoteLines >= 2 && quoteAttributionHits >= 1 && groups.size <= 12 -> DetectedPageLayout.QUOTE_CITATION
+            groups.size >= 5 && listHits <= 1 && mcqHits <= 1 && (
                 (longFilledLines <= 1 && poemRatio >= 0.52f) ||
                     (stopFreeRatio >= 0.80f && shortTerminalStopLines == 0)
                 ) -> DetectedPageLayout.POEM_VERSE
@@ -286,26 +712,31 @@ object BookLayoutPatternEngine {
     }
 
     /**
-     * Formats one column of ordered lines using 76 offline Bengali & English layout patterns.
+     * Formats one column of ordered lines using 85+ offline Bengali & English layout patterns,
+     * with zone-aware transitions across mixed prose, tables, lists, and flowcharts.
      */
     fun formatColumnWithPatterns(
         lines: List<OcrLineBox>,
         medianH: Float,
         unwrapParagraphs: Boolean,
-        isBengaliMode: Boolean
+        isBengaliMode: Boolean,
+        detectedTables: List<PageImagePreprocessor.TableGridRect> = emptyList()
     ): String {
-        val rows = mergeSameRowFragments(lines, medianH)
-        if (rows.isEmpty()) return ""
-        if (rows.size == 1) return cleanSingleRowText(rows[0].text, DetectedPageLayout.PROSE_STORY, hasAuthenticBullets = false)
+        val repairedLines = repairSequentialEnglishListMarkers(lines)
+        val groups = buildRowGroups(repairedLines, medianH, isBengaliMode, detectedTables)
+        if (groups.isEmpty()) return ""
+        if (groups.size == 1) {
+            return cleanSingleRowText(groups[0].box.text, DetectedPageLayout.PROSE_STORY, hasAuthenticBullets = false, isTableRow = groups[0].isTableRow)
+        }
 
-        val sortedLefts = rows.map { it.left }.sorted()
-        val sortedRights = rows.map { it.right }.sorted()
+        val sortedLefts = groups.map { it.box.left }.sorted()
+        val sortedRights = groups.map { it.box.right }.sorted()
         val bodyLeft = sortedLefts[(sortedLefts.size * 0.15f).toInt().coerceIn(0, sortedLefts.lastIndex)]
         val bodyRight = sortedRights[(sortedRights.size * 0.88f).toInt().coerceIn(0, sortedRights.lastIndex)]
         val bodySpan = (bodyRight - bodyLeft).coerceAtLeast(medianH.roundToInt() * 4)
 
-        val positiveGaps = (1 until rows.size)
-            .map { idx -> rows[idx].top - rows[idx - 1].bottom }
+        val positiveGaps = (1 until groups.size)
+            .map { idx -> groups[idx].box.top - groups[idx - 1].box.bottom }
             .filter { it >= 0 }
             .sorted()
         val normalLineGap = if (positiveGaps.isNotEmpty()) {
@@ -314,23 +745,47 @@ object BookLayoutPatternEngine {
             medianH * 0.35f
         }
 
-        val detectedLayout = detectPageLayout(rows, bodyLeft, bodyRight, medianH)
+        val detectedLayout = detectPageLayoutInternal(groups, bodyLeft, bodyRight, medianH)
 
         // Require at least 2 symbol bullet lines (or explicit list layout) so a single stray OCR dot never triggers list formatting
-        val bulletMarkerCount = rows.count { SYMBOL_BULLET_MARKER_REGEX.matches(it.text.trim()) }
+        val bulletMarkerCount = groups.count { SYMBOL_BULLET_MARKER_REGEX.matches(it.box.text.trim()) }
         val hasAuthenticBullets = bulletMarkerCount >= 2 || detectedLayout == DetectedPageLayout.STRUCTURED_LIST
 
+        // Identify genuine multi-line inset callout boxes (requires >= 2 consecutive both-side inset lines or callout header)
+        val rawInsetFlags = BooleanArray(groups.size) { idx ->
+            val r = groups[idx].box
+            !groups[idx].isTableRow &&
+                (r.left - bodyLeft) > medianH * 0.90f &&
+                (bodyRight - r.right) > medianH * 0.90f &&
+                r.width < bodySpan * 0.78f &&
+                (CALLOUT_BOX_HEADER_REGEX.matches(r.text.trim()) ||
+                    r.text.trim().startsWith("│") ||
+                    r.text.trim().startsWith("║"))
+        }
+        val inCalloutZone = BooleanArray(groups.size)
+        for (idx in groups.indices) {
+            if (CALLOUT_BOX_HEADER_REGEX.matches(groups[idx].box.text.trim())) {
+                inCalloutZone[idx] = true
+            } else if (rawInsetFlags[idx] &&
+                ((idx > 0 && rawInsetFlags[idx - 1]) || (idx < groups.lastIndex && rawInsetFlags[idx + 1]))
+            ) {
+                inCalloutZone[idx] = true
+            }
+        }
+
         val out = StringBuilder()
-        out.append(cleanSingleRowText(rows[0].text, detectedLayout, hasAuthenticBullets))
+        out.append(cleanSingleRowText(groups[0].box.text, detectedLayout, hasAuthenticBullets, groups[0].isTableRow))
 
         // Track whether letter/notice header block has transitioned into the main body prose
         var insideLetterBody = false
 
-        for (i in 1 until rows.size) {
-            val prev = rows[i - 1]
-            val curr = rows[i]
-            val prevText = cleanSingleRowText(prev.text, detectedLayout, hasAuthenticBullets)
-            val currText = cleanSingleRowText(curr.text, detectedLayout, hasAuthenticBullets)
+        for (i in 1 until groups.size) {
+            val prevGroup = groups[i - 1]
+            val currGroup = groups[i]
+            val prev = prevGroup.box
+            val curr = currGroup.box
+            val prevText = cleanSingleRowText(prev.text, detectedLayout, hasAuthenticBullets, prevGroup.isTableRow)
+            val currText = cleanSingleRowText(curr.text, detectedLayout, hasAuthenticBullets, currGroup.isTableRow)
 
             if (detectedLayout == DetectedPageLayout.LETTER_NOTICE && !insideLetterBody) {
                 if (prev.width > bodySpan * 0.72f &&
@@ -365,6 +820,7 @@ object BookLayoutPatternEngine {
                     PURE_PAGE_NUMBER_REGEX.matches(prevText) ||
                     NOTICE_BANNER_REGEX.matches(prevText) ||
                     SECTION_DIVIDER_REGEX.matches(prevText) ||
+                    BOARD_EXAM_TAG_REGEX.matches(prevText) ||
                     (i <= 2 && AUTHOR_BYLINE_REGEX.matches(prevText) && prev.width < bodySpan * 0.65f)
             val currIsHeadingOrMeta =
                 currIsLargeHeading ||
@@ -373,8 +829,10 @@ object BookLayoutPatternEngine {
                     PURE_PAGE_NUMBER_REGEX.matches(currText) ||
                     NOTICE_BANNER_REGEX.matches(currText) ||
                     SECTION_DIVIDER_REGEX.matches(currText) ||
+                    BOARD_EXAM_TAG_REGEX.matches(currText) ||
                     (i <= 2 && AUTHOR_BYLINE_REGEX.matches(currText) && curr.width < bodySpan * 0.65f) ||
-                    NOTE_CALLOUT_REGEX.matches(currText)
+                    NOTE_CALLOUT_REGEX.matches(currText) ||
+                    CALLOUT_BOX_HEADER_REGEX.matches(currText)
 
             val currStartsQA = QA_PREFIX_REGEX.matches(currText)
             val currStartsMcqOrSubQ = SUB_QUESTION_MCQ_REGEX.matches(currText)
@@ -391,13 +849,21 @@ object BookLayoutPatternEngine {
                 !currStartsScienceBlock &&
                 !currStartsKeyValue &&
                 !currStartsLetterHeader &&
-                !NOTE_CALLOUT_REGEX.matches(currText)
+                !NOTE_CALLOUT_REGEX.matches(currText) &&
+                !CALLOUT_BOX_HEADER_REGEX.matches(currText)
             val currIsStageDirection = STAGE_DIRECTION_REGEX.matches(currText)
 
             val currStartsListItem =
                 ((NUMBERED_LIST_MARKER_REGEX.matches(currText) && !YEAR_NUMBER_LINE_START_REGEX.matches(currText)) ||
                     ROMAN_LIST_MARKER_REGEX.matches(currText) ||
                     (hasAuthenticBullets && SYMBOL_BULLET_MARKER_REGEX.matches(currText)))
+
+            val prevStartsListItem =
+                ((NUMBERED_LIST_MARKER_REGEX.matches(prevText) && !YEAR_NUMBER_LINE_START_REGEX.matches(prevText)) ||
+                    ROMAN_LIST_MARKER_REGEX.matches(prevText) ||
+                    (hasAuthenticBullets && SYMBOL_BULLET_MARKER_REGEX.matches(prevText)))
+            val currIsFlowArrow = FLOW_ARROW_LINE_REGEX.matches(currText)
+            val prevIsFlowArrow = FLOW_ARROW_LINE_REGEX.matches(prevText)
 
             val endsWithStop = SENTENCE_STOP_END_REGEX.matches(prevText) && !NON_TERMINAL_ABBREV_END_REGEX.matches(prevText)
             val endsWithContinuation = CONTINUATION_END_REGEX.matches(prevText) || NON_TERMINAL_ABBREV_END_REGEX.matches(prevText)
@@ -412,7 +878,16 @@ object BookLayoutPatternEngine {
                 DIALOGUE_OPENING_REGEX.matches(currText) &&
                     (endsWithStop || prevEndedShort || STORY_SPEECH_INTRO_END_REGEX.matches(prevText))
 
+            val tableBoundary = prevGroup.isTableRow != currGroup.isTableRow
+            val calloutBoundary = inCalloutZone[i - 1] != inCalloutZone[i]
+            val bothTableRows = prevGroup.isTableRow && currGroup.isTableRow
+            val figureBoundary = FigureDocumentParser.isStandaloneFigureToken(prevText) ||
+                FigureDocumentParser.isStandaloneFigureToken(currText)
+
             val isParagraphBreak = when {
+                figureBoundary -> true
+                bothTableRows -> vGap > medianH * 1.8f
+                tableBoundary || calloutBoundary -> true
                 hasExtraVerticalSpace -> true
                 prevIsHeadingOrMeta || currIsHeadingOrMeta -> true
                 prevIsCentered || currIsCentered -> true
@@ -420,6 +895,7 @@ object BookLayoutPatternEngine {
                 currStartsScienceBlock -> true
                 currStartsFootnote -> true
                 prevIsEquation || currIsEquation -> true
+                !prevStartsListItem && currStartsListItem && endsWithStop -> true
                 detectedLayout == DetectedPageLayout.DIALOGUE_SCRIPT && (currStartsSpeaker || currIsStageDirection) -> true
                 detectedLayout == DetectedPageLayout.LETTER_NOTICE &&
                     (currStartsLetterHeader || currStartsLetterClosing) -> true
@@ -431,25 +907,30 @@ object BookLayoutPatternEngine {
                     detectedLayout != DetectedPageLayout.POEM_VERSE &&
                     detectedLayout != DetectedPageLayout.LETTER_NOTICE &&
                     detectedLayout != DetectedPageLayout.GLOSSARY_VOCAB &&
-                    detectedLayout != DetectedPageLayout.TABLE_OF_CONTENTS -> true
+                    detectedLayout != DetectedPageLayout.TABLE_OF_CONTENTS &&
+                    detectedLayout != DetectedPageLayout.TABLE_CHART -> true
                 prevEndedShort && endsWithStop && !endsWithContinuation &&
                     detectedLayout != DetectedPageLayout.EXAM_MCQ &&
-                    detectedLayout != DetectedPageLayout.STRUCTURED_LIST -> true
+                    detectedLayout != DetectedPageLayout.STRUCTURED_LIST &&
+                    detectedLayout != DetectedPageLayout.TABLE_CHART -> true
                 prev.paraBreakAfter && endsWithStop && prevEndedShort -> true
                 else -> false
             }
 
             val keepSingleLineBreak = when {
+                bothTableRows -> true
                 !unwrapParagraphs -> true
+                prevIsFlowArrow || currIsFlowArrow -> true
                 detectedLayout == DetectedPageLayout.POEM_VERSE -> true
                 detectedLayout == DetectedPageLayout.TABLE_OF_CONTENTS -> true
+                detectedLayout == DetectedPageLayout.TABLE_CHART -> true
                 detectedLayout == DetectedPageLayout.GLOSSARY_VOCAB -> true
                 detectedLayout == DetectedPageLayout.LETTER_NOTICE &&
                     (!insideLetterBody || LETTER_CLOSING_REGEX.matches(prevText)) -> true
                 currStartsMcqOrSubQ -> true
                 currStartsKeyValue -> true
                 currStartsListItem &&
-                    (endsWithStop || prevEndedShort ||
+                    (endsWithStop || prevEndedShort || prevStartsListItem ||
                         detectedLayout == DetectedPageLayout.STRUCTURED_LIST ||
                         detectedLayout == DetectedPageLayout.QA_STUDY_NOTES ||
                         detectedLayout == DetectedPageLayout.EXAM_MCQ ||
@@ -485,18 +966,68 @@ object BookLayoutPatternEngine {
     private fun cleanSingleRowText(
         raw: String,
         detectedLayout: DetectedPageLayout,
-        hasAuthenticBullets: Boolean
+        hasAuthenticBullets: Boolean,
+        isTableRow: Boolean = false
     ): String {
         var text = raw.trim()
+        if (FigureDocumentParser.isStandaloneFigureToken(text)) return text
+        if (!isTableRow) {
+            text = text.replace(Regex("^[│║]+\\s*|\\s*[│║]+$|^[|]\\s+(?=[\u0980-\u09FFA-Za-z])"), "").trim()
+        }
         if (!hasAuthenticBullets &&
             detectedLayout != DetectedPageLayout.STRUCTURED_LIST &&
-            detectedLayout != DetectedPageLayout.TABLE_OF_CONTENTS
+            detectedLayout != DetectedPageLayout.TABLE_OF_CONTENTS &&
+            !isTableRow
         ) {
             text = STRAY_LEADING_SPECK_BULLET_REGEX.replace(text, "")
+        }
+        if (hasAuthenticBullets &&
+            (detectedLayout == DetectedPageLayout.STRUCTURED_LIST || detectedLayout == DetectedPageLayout.QA_STUDY_NOTES) &&
+            !isTableRow
+        ) {
+            text = MISREAD_BULLET_PREFIX_BN_REGEX.replace(text, "• ")
         }
         if (detectedLayout == DetectedPageLayout.TABLE_OF_CONTENTS && TOC_LINE_REGEX.matches(text)) {
             text = TOC_DOT_LEADER_CLEAN_REGEX.replace(text, " — ")
         }
         return text
+    }
+
+    /**
+     * When a page contains an English sequential (a)-(j) list or rearrange exercise scanned
+     * in mixed Bengali+English mode, repairs garbled list prefixes like (৮)/(০)/(৫)/(6)/(8)/0)
+     * back to their exact alphabetical (a)-(j) markers using neighboring anchor items.
+     */
+    private fun repairSequentialEnglishListMarkers(lines: List<OcrLineBox>): List<OcrLineBox> {
+        val cleanParenRegex = Regex("^\\(([a-j])\\)\\s+[A-Za-z\"'].*$")
+        val garbledParenRegex = Regex("^[\\[(]?([a-j0-9\u09E6-\u09EFoO])[)\\]]\\s+([A-Za-z\"'].*)$")
+        val anchorCount = lines.count { cleanParenRegex.matches(it.text.trim()) }
+        if (anchorCount < 3) return lines
+
+        val expectedMap = mapOf(
+            "৮" to "b", "8" to "g", "০" to "c", "0" to "j", "o" to "c", "O" to "c",
+            "৫" to "d", "5" to "d", "6" to "e", "৬" to "e", "9" to "g", "৪" to "g", "৭" to "d"
+        )
+        return lines.mapIndexed { idx, box ->
+            val trimmed = box.text.trim()
+            if (cleanParenRegex.matches(trimmed)) return@mapIndexed box
+            val m = garbledParenRegex.matchEntire(trimmed) ?: return@mapIndexed box
+            val rawCode = m.groupValues[1]
+            val body = m.groupValues[2]
+            val hasOpenParen = trimmed.startsWith("(")
+            val candidateLetter = when {
+                rawCode == "0" && !hasOpenParen -> "j"
+                rawCode == "0" && idx >= 2 && lines[idx - 1].text.trim().startsWith("(b)") -> "c"
+                rawCode == "8" && idx >= 2 && lines[idx - 1].text.trim().startsWith("(f)") -> "g"
+                rawCode == "8" && lines.getOrNull(idx + 1)?.text?.trim()?.startsWith("(h)") == true -> "g"
+                else -> expectedMap[rawCode]
+            } ?: return@mapIndexed box
+
+            // Verify at least one genuine (a)-(j) anchor sits within 2 lines above or below
+            val nearAnchor = ((idx - 2).coerceAtLeast(0)..(idx + 2).coerceAtMost(lines.lastIndex))
+                .any { n -> n != idx && cleanParenRegex.matches(lines[n].text.trim()) }
+            if (!nearAnchor) return@mapIndexed box
+            box.copy(text = "($candidateLetter) $body")
+        }
     }
 }

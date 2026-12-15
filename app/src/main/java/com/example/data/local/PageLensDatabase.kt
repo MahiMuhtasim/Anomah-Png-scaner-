@@ -9,6 +9,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -29,7 +31,7 @@ interface ScanDao {
     suspend fun deleteById(id: Long)
 }
 
-@Database(entities = [ScanRecord::class], version = 1, exportSchema = false)
+@Database(entities = [ScanRecord::class], version = 2, exportSchema = false)
 abstract class PageLensDatabase : RoomDatabase() {
     abstract fun scanDao(): ScanDao
 
@@ -37,13 +39,23 @@ abstract class PageLensDatabase : RoomDatabase() {
         @Volatile
         private var instance: PageLensDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE scan_records ADD COLUMN sourcePathsData TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE scan_records ADD COLUMN outputsData TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): PageLensDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     PageLensDatabase::class.java,
                     "pagelens.db"
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
     }
 }
