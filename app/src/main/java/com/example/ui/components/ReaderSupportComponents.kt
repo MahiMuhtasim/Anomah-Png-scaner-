@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -250,9 +251,9 @@ fun buildEditorialOutputAnnotatedString(
         }
     }
 
-    // Highlight chapter/section headings and notice banners
+    // Highlight chapter/section headings, syllabus, recipe, essay, bibliography, legal, bill, and notice banners
     val sectionHeadingRegex = Regex(
-        "^(?:অধ্যায়|অধ্যায়|পরিচ্ছেদ|অনুশীলনী|শব্দার্থ|সারমর্ম|মূলভাব|কবি\\s*পরিচিতি|লেখক\\s*পরিচিতি|বিজ্ঞপ্তি|Chapter|Unit|Lesson|Exercise|Glossary|Summary|NOTICE)[^\\n]{0,50}$",
+        "^(?:অধ্যায়|অধ্যায়|পরিচ্ছেদ|অনুশীলনী|শব্দার্থ|সারমর্ম|মূলভাব|কবি\\s*পরিচিতি|লেখক\\s*পরিচিতি|বিজ্ঞপ্তি|সিলেবাস|পাঠ্যক্রম|নম্বর\\s*বণ্টন|মান\\s*বণ্টন|ক্যাশ\\s*মেমো|উপকরণ|প্রণালি|প্রণালী|প্রস্তুত\\s*প্রণালি|প্রস্তুত\\s*প্রণালী|কার্যপদ্ধতি|ভূমিকা|মূল\\s*বক্তব্য|কারণ|প্রতিকার|উপকারিতা|অপকারিতা|উপসংহার|গ্রন্থপঞ্জি|তথ্যসূত্র|পরিশিষ্ট|জীবনবৃত্তান্ত|বায়োডাটা|বায়োডাটা|শর্তাবলি|শর্তাবলী|চুক্তিপত্র|হলফনামা|Chapter|Unit|Lesson|Exercise|Glossary|Summary|Syllabus|Curriculum|Ingredients|Method|Procedure|Invoice|Receipt|NOTICE|Introduction|Conclusion|Bibliography|References|Appendix|Curriculum\\s+Vitae|Resume|Terms\\s+and\\s+Conditions)[^\\n]{0,50}$",
         setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE)
     )
     sectionHeadingRegex.findAll(text).forEach { match ->
@@ -268,9 +269,9 @@ fun buildEditorialOutputAnnotatedString(
         }
     }
 
-    // Highlight structured study, science, letter, callout box, and Q&A prefix labels
+    // Highlight structured study, science, grammar, math step, letter, email, CV, religious, legal, bill, callout box, and Q&A prefix labels
     val structuredLabelRegex = Regex(
-        "^(?:প্রশ্ন|প্রঃ|প্র\\.|উত্তর|উঃ|উ\\.|সমাধান|সৃজনশীল\\s*প্রশ্ন|উদ্দীপক|সংজ্ঞা|সূত্র|মূলসূত্র|উপপাদ্য|প্রমাণ|দেওয়া\\s*আছে|দেওয়া\\s*আছে|মনে\\s*করি|উদাহরণ|ব্যাখ্যা|সিদ্ধান্ত|ফলাফল|পর্যবেক্ষণ|বি\\.\\s*দ্র\\.|বিশেষ\\s*দ্রষ্টব্য|নোট|লক্ষণীয়|লক্ষণীয়|সতর্কতা|জানা\\s*আছে\\s*কি|জেনে\\s*রাখো|জেনে\\s*রাখ|মনে\\s*রেখো|দলীয়\\s*কাজ|দলীয়\\s*কাজ|নিজে\\s*করো|বিশেষ\\s*তথ্য|বিষয়|বিষয়|তারিখ|বরাবর|সংযুক্তি|অনুলিপি|Question|Q\\.|Ans\\.|Answer|Solution|Definition|Formula|Theorem|Proof|Example|Explanation|Observation|Result|Conclusion|Note|Tip|Did\\s+You\\s+Know|Key\\s+Idea|Fact\\s+File|Try\\s+It|Subject|Date)\\s*[0-9\u09E6-\u09EF]*\\s*[?:ঃ.\\-–]*",
+        "^(?:প্রশ্ন|প্রঃ|প্র\\.|উত্তর|উঃ|উ\\.|সমাধান|সৃজনশীল\\s*প্রশ্ন|উদ্দীপক|সংজ্ঞা|সূত্র|মূলসূত্র|উপপাদ্য|প্রমাণ|দেওয়া\\s*আছে|দেওয়া\\s*আছে|মনে\\s*করি|আমরা\\s*জানি|অতএব|সুতরাং|বা,|∴|∵|প্রমাণিত|গঠন|ব্যতিক্রম|সন্ধি|সমাস|কারক|বিভক্তি|বাগধারা|উদাহরণ|ব্যাখ্যা|সিদ্ধান্ত|ফলাফল|পর্যবেক্ষণ|বি\\.\\s*দ্র\\.|বিশেষ\\s*দ্রষ্টব্য|নোট|লক্ষণীয়|লক্ষণীয়|সতর্কতা|জানা\\s*আছে\\s*কি|জেনে\\s*রাখো|জেনে\\s*রাখ|মনে\\s*রেখো|দলীয়\\s*কাজ|দলীয়\\s*কাজ|নিজে\\s*করো|বিশেষ\\s*তথ্য|বিষয়|বিষয়|তারিখ|বরাবর|সংযুক্তি|অনুলিপি|বিল\\s*নং|মোট\\s*টাকা|সর্বমোট|পরিশোধিত|বাকি|অর্থ|তাৎপর্য|অনুবাদ|সূরা|আয়াত|আয়াত|হাদিস|শ্লোক|ধারা|অনুচ্ছেদ|সাক্ষী|জন্ম\\s*তারিখ|শিক্ষাগত\\s*যোগ্যতা|অভিজ্ঞতা|দক্ষতা|ঠিকানা|মোবাইল|ইমেইল|স্বাক্ষর|ধুয়া|ধুয়া|কোরাস|মুখড়া|মুখড়া|অন্তরা|Question|Q\\.|Ans\\.|Answer|Solution|Definition|Formula|Theorem|Proof|Structure|Rule|Exception|Active|Passive|Direct|Indirect|Example|Explanation|Observation|Result|Conclusion|Note|Tip|Did\\s+You\\s+Know|Key\\s+Idea|Fact\\s+File|Try\\s+It|Subject|Date|From|To|Cc|Bcc|Meaning|Translation|Clause|Article|Witness|Education|Experience|Skills|Address|Mobile|Email|Signature|Chorus|Verse|Subtotal|Grand\\s+Total|Paid|Due|L\\.?H\\.?S\\.?|R\\.?H\\.?S\\.?|Hence\\s+proved|Proved)\\s*[0-9\u09E6-\u09EF]*\\s*[?:ঃ.\\-–=]*",
         setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE)
     )
     structuredLabelRegex.findAll(text).forEach { match ->
@@ -494,25 +495,32 @@ private fun FontStyleOptionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            0.75.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = modifier.height(34.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
     ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center
+        Surface(
+            shape = CircleShape,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                0.75.dp,
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = Modifier.height(34.dp)
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontFamily = fontFamily),
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-            )
+            Box(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = fontFamily),
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
     }
 }
@@ -555,34 +563,41 @@ fun ProofImageViewerCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    onClick = {
-                        if (scale > 1.15f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2.1f
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            if (scale > 1.15f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.1f
+                            }
                         }
-                    },
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.12f)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.12f)
                     ) {
-                        Icon(
-                            imageVector = if (scale > 1.15f) Icons.Rounded.ZoomOut else Icons.Rounded.ZoomIn,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (scale > 1.15f) "1x" else "2x",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (scale > 1.15f) Icons.Rounded.ZoomOut else Icons.Rounded.ZoomIn,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (scale > 1.15f) "1x" else "2x",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
                     }
                 }
             }
@@ -984,33 +999,40 @@ fun FigurePreviewDialog(
                         )
                     }
 
-                    Surface(
-                        onClick = {
-                            if (scale > 1.15f) {
-                                scale = 1f
-                                offset = Offset.Zero
-                            } else {
-                                scale = 2.2f
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (scale > 1.15f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.2f
+                                }
                             }
-                        },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.height(36.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.height(36.dp)
                         ) {
-                            Icon(
-                                imageVector = if (scale > 1.15f) Icons.Rounded.ZoomOut else Icons.Rounded.ZoomIn,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (scale > 1.15f) "1x" else "2x",
-                                style = MaterialTheme.typography.labelMedium
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (scale > 1.15f) Icons.Rounded.ZoomOut else Icons.Rounded.ZoomIn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (scale > 1.15f) "1x" else "2x",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
                         }
                     }
 

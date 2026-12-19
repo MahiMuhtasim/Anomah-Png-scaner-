@@ -5,7 +5,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -14,6 +17,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +25,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -115,10 +120,48 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 
 fun copyTextToClipboard(context: Context, label: String, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+private fun splitTextForTts(text: String, maxChunkChars: Int = 3400): List<String> {
+    val cleaned = text.trim()
+    if (cleaned.isEmpty()) return emptyList()
+    if (cleaned.length <= maxChunkChars) return listOf(cleaned)
+    val chunks = mutableListOf<String>()
+    var start = 0
+    while (start < cleaned.length) {
+        val remaining = cleaned.length - start
+        if (remaining <= maxChunkChars) {
+            chunks.add(cleaned.substring(start).trim())
+            break
+        }
+        val windowEnd = start + maxChunkChars
+        var splitAt = -1
+        for (i in windowEnd downTo start + (maxChunkChars / 2)) {
+            val ch = cleaned[i]
+            if (ch == '\n' || ch == '।' || ch == '.' || ch == '?' || ch == '!') {
+                splitAt = i + 1
+                break
+            }
+        }
+        if (splitAt <= start) {
+            for (i in windowEnd downTo start + (maxChunkChars / 2)) {
+                if (cleaned[i].isWhitespace()) {
+                    splitAt = i + 1
+                    break
+                }
+            }
+        }
+        if (splitAt <= start) splitAt = windowEnd
+        val part = cleaned.substring(start, splitAt).trim()
+        if (part.isNotEmpty()) chunks.add(part)
+        start = splitAt
+    }
+    return chunks
 }
 
 @Composable
@@ -152,7 +195,13 @@ fun ScanResultScreen(
     val scope = rememberCoroutineScope()
 
     var activeLayer by remember(result.recordId) { mutableStateOf(WorkspaceLayer.NOTE) }
-    var isEditing by remember { mutableStateOf(false) }
+    var isEditing by remember(result.recordId) { mutableStateOf(false) }
+    var editorText by remember(result.recordId, isEditing) {
+        mutableStateOf(
+            if (isEditing) FigureDocumentParser.toPlainReadableText(result.text, isBengaliUi)
+            else ""
+        )
+    }
     var showAppearancePanel by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showAddPageDialog by remember { mutableStateOf(false) }
@@ -160,6 +209,7 @@ fun ScanResultScreen(
     var isGeneratingExport by remember { mutableStateOf(false) }
     var pendingSaveOutputFile by remember { mutableStateOf<File?>(null) }
     var pendingSaveFigure by remember { mutableStateOf<InlineFigureRef?>(null) }
+    var pendingSaveFigureOutput by remember { mutableStateOf<Pair<String, File>?>(null) }
 
     var fontSizeSp by remember { mutableFloatStateOf(17f) }
     var isSpeaking by remember { mutableStateOf(false) }
@@ -289,17 +339,30 @@ fun ScanResultScreen(
         contract = ActivityResultContracts.CreateDocument("image/png")
     ) { uri ->
         val fig = pendingSaveFigure
+        val pendingOutput = pendingSaveFigureOutput
         pendingSaveFigure = null
+        pendingSaveFigureOutput = null
         if (uri != null && fig != null) {
             scope.launch {
                 runCatching {
                     ExportUtils.writeFigureToUri(context, uri, fig)
                 }.onSuccess {
+                    if (pendingOutput != null) {
+                        onRecordOutput(
+                            NoteOutputKind.IMAGE_DOWNLOAD,
+                            pendingOutput.first,
+                            pendingOutput.second.absolutePath,
+                            null
+                        )
+                    }
                     onShowMessage(savedSuccessMsg)
                 }.onFailure { err ->
+                    pendingOutput?.second?.let { f -> runCatching { if (f.exists()) f.delete() } }
                     onShowMessage(err.localizedMessage ?: "Image save failed.")
                 }
             }
+        } else {
+            pendingOutput?.second?.let { f -> runCatching { if (f.exists()) f.delete() } }
         }
     }
 
@@ -311,16 +374,38 @@ fun ScanResultScreen(
         }
     }
 
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val activeFinalUtteranceId = remember { AtomicReference<String?>(null) }
     val tts = remember {
         var engine: TextToSpeech? = null
         engine = TextToSpeech(context) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
         }
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) {
+                if (utteranceId != null && utteranceId == activeFinalUtteranceId.get()) {
+                    mainHandler.post { isSpeaking = false }
+                }
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                if (utteranceId != null && utteranceId == activeFinalUtteranceId.get()) {
+                    mainHandler.post { isSpeaking = false }
+                }
+            }
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                if (utteranceId != null && utteranceId == activeFinalUtteranceId.get()) {
+                    mainHandler.post { isSpeaking = false }
+                }
+            }
+        })
         engine
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            activeFinalUtteranceId.set(null)
             tts.stop()
             tts.shutdown()
         }
@@ -342,11 +427,12 @@ fun ScanResultScreen(
                 )
             }.onSuccess { (localFile, savedToGallery) ->
                 val figLabel = if (isBengaliUi) "চিত্র $figIndex (${localFile.name})" else "Figure $figIndex (${localFile.name})"
-                onRecordOutput(NoteOutputKind.IMAGE_DOWNLOAD, figLabel, localFile.absolutePath, null)
                 if (savedToGallery) {
+                    onRecordOutput(NoteOutputKind.IMAGE_DOWNLOAD, figLabel, localFile.absolutePath, null)
                     onShowMessage(figureGalleryMsg)
                 } else {
                     pendingSaveFigure = fig
+                    pendingSaveFigureOutput = figLabel to localFile
                     saveFigureSafLauncher.launch(
                         ExportUtils.sanitizeFileName("${result.title}_fig_$figIndex", "png")
                     )
@@ -677,47 +763,53 @@ fun ScanResultScreen(
                             }
                         }
 
-                        Surface(
-                            onClick = { showAppearancePanel = !showAppearancePanel },
-                            shape = CircleShape,
-                            color = if (showAppearancePanel) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                0.75.dp,
-                                if (showAppearancePanel) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant
-                            ),
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .height(40.dp)
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clip(CircleShape)
+                                .clickable { showAppearancePanel = !showAppearancePanel }
                                 .testTag("reader_appearance_toggle")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Surface(
+                                shape = CircleShape,
+                                color = if (showAppearancePanel) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    0.75.dp,
+                                    if (showAppearancePanel) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.height(40.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(15.dp)
-                                        .clip(CircleShape)
-                                        .background(activePalette.paperColor)
-                                        .border(1.5.dp, activePalette.inkColor, CircleShape)
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.Palette,
-                                    contentDescription = null,
-                                    tint = if (showAppearancePanel) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = stringResource(
-                                        if (isBengaliUi) R.string.reader_color_bn else R.string.reader_color_en
-                                    ),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (showAppearancePanel) MaterialTheme.colorScheme.onPrimaryContainer
-                                    else MaterialTheme.colorScheme.onSurface
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(activePalette.paperColor)
+                                            .border(1.5.dp, activePalette.inkColor, CircleShape)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Palette,
+                                        contentDescription = null,
+                                        tint = if (showAppearancePanel) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            if (isBengaliUi) R.string.reader_color_bn else R.string.reader_color_en
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (showAppearancePanel) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
 
@@ -727,20 +819,19 @@ fun ScanResultScreen(
                             border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Row(
-                                modifier = Modifier.padding(3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 TextButton(
                                     onClick = { fontSizeSp = (fontSizeSp - 2f).coerceAtLeast(13f) },
                                     contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier.height(34.dp)
+                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                 ) {
                                     Text("A-", style = MaterialTheme.typography.labelMedium)
                                 }
                                 TextButton(
                                     onClick = { fontSizeSp = (fontSizeSp + 2f).coerceAtMost(26f) },
                                     contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier.height(34.dp)
+                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                 ) {
                                     Text("A+", style = MaterialTheme.typography.labelMedium)
                                 }
@@ -789,8 +880,11 @@ fun ScanResultScreen(
 
                             if (isEditing) {
                                 OutlinedTextField(
-                                    value = result.text,
-                                    onValueChange = onTextChange,
+                                    value = editorText,
+                                    onValueChange = { edited ->
+                                        editorText = edited
+                                        onTextChange(FigureDocumentParser.reattachFigures(result.text, edited))
+                                    },
                                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                                         fontFamily = activeFontFamily,
                                         fontSize = fontSizeSp.sp,
@@ -1062,18 +1156,27 @@ fun ScanResultScreen(
                             return@FilledTonalIconButton
                         }
                         if (isSpeaking) {
+                            activeFinalUtteranceId.set(null)
                             tts.stop()
                             isSpeaking = false
                         } else {
+                            val chunks = splitTextForTts(readablePlainText)
+                            if (chunks.isEmpty()) return@FilledTonalIconButton
                             val hasBn = readablePlainText.any { it in '\u0980'..'\u09FF' }
-                            val locale = if (hasBn) Locale("bn", "BD") else Locale.US
+                            val locale = if (hasBn) Locale.forLanguageTag("bn-BD") else Locale.US
                             tts.language = locale
-                            tts.speak(
-                                readablePlainText.take(3500),
-                                TextToSpeech.QUEUE_FLUSH,
-                                null,
-                                "anomah_lens_tts"
-                            )
+                            val sessionId = System.currentTimeMillis()
+                            val finalId = "anomah_lens_tts_${sessionId}_${chunks.lastIndex}"
+                            activeFinalUtteranceId.set(finalId)
+                            chunks.forEachIndexed { idx, chunk ->
+                                val queueMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                                tts.speak(
+                                    chunk,
+                                    queueMode,
+                                    null,
+                                    "anomah_lens_tts_${sessionId}_$idx"
+                                )
+                            }
                             isSpeaking = true
                         }
                     },
@@ -1171,20 +1274,27 @@ private fun ToolbarSwitchChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.height(34.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        Surface(
+            shape = CircleShape,
+            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.height(34.dp)
         ) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(15.dp))
-            Text(text = label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(15.dp))
+                Text(text = label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
         }
     }
 }

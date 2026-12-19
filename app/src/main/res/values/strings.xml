@@ -63,6 +63,20 @@
     <string name="extracting_en_only_en">Formatting English book text offline…</string>
     <string name="extracting_page_progress_bn">পৃষ্ঠা %1$d / %2$d</string>
     <string name="extracting_page_progress_en">Page %1$d of %2$d</string>
+    <string name="ocr_stage_preparing_bn">পাতা সোজা ও পরিষ্কার করা হচ্ছে…</string>
+    <string name="ocr_stage_preparing_en">Aligning &amp; cleaning page…</string>
+    <string name="ocr_stage_tables_bn">ছক ও টেবিল যাচাই করা হচ্ছে…</string>
+    <string name="ocr_stage_tables_en">Detecting table grids…</string>
+    <string name="ocr_stage_recognizing_bn">লেখা পড়া হচ্ছে…</string>
+    <string name="ocr_stage_recognizing_en">Reading text from page…</string>
+    <string name="ocr_stage_refining_bn">ঝাপসা লাইন যাচাই ও সংশোধন হচ্ছে…</string>
+    <string name="ocr_stage_refining_en">Refining low-confidence lines…</string>
+    <string name="ocr_stage_figures_bn">চিত্র আলাদা করা হচ্ছে…</string>
+    <string name="ocr_stage_figures_en">Extracting diagrams &amp; figures…</string>
+    <string name="ocr_stage_formatting_bn">ফরম্যাট ও প্যারাগ্রাফ সাজানো হচ্ছে…</string>
+    <string name="ocr_stage_formatting_en">Formatting layout &amp; paragraphs…</string>
+    <string name="cancel_scan_bn">থামান / বাতিল করুন</string>
+    <string name="cancel_scan_en">Cancel Scan</string>
     <string name="no_text_found_bn">ছবিতে স্পষ্ট কোনো লেখা পাওয়া যায়নি। বইয়ের পাতা সোজা রেখে পর্যাপ্ত আলোয় ছবি তুলে চেষ্টা করুন।</string>
     <string name="no_text_found_en">No clear text detected. Try holding the page flat with bright lighting.</string>
 
@@ -107,6 +121,16 @@
     <string name="auto_align_en">Auto-Align</string>
     <string name="contrast_label_bn">কনট্রাস্ট</string>
     <string name="contrast_label_en">Contrast</string>
+    <string name="quality_blur_warning_bn">ছবিটি কিছুটা ঝাপসা — আরও ভালো ফলাফলের জন্য স্থির হয়ে ছবি তুলুন</string>
+    <string name="quality_blur_warning_en">Image looks slightly blurry — hold steady for sharper text</string>
+    <string name="quality_dark_warning_bn">আলো কিছুটা কম — কনট্রাস্ট বাড়িয়ে বা ফ্ল্যাশ দিয়ে স্ক্যান করুন</string>
+    <string name="quality_dark_warning_en">Image is quite dark — try raising contrast or brighter light</string>
+    <string name="quality_glare_warning_bn">অতিরিক্ত আলো/গ্লেয়ার — কোণ সামান্য বদলে বা কনট্রাস্ট কমিয়ে দেখুন</string>
+    <string name="quality_glare_warning_en">High glare detected — try lowering contrast or tilting slightly</string>
+    <string name="quality_rotate_hint_bn">লেখা পাশ ফিরে আছে মনে হচ্ছে</string>
+    <string name="quality_rotate_hint_en">Text appears sideways</string>
+    <string name="quality_rotate_action_bn">ঘোরান</string>
+    <string name="quality_rotate_action_en">Rotate</string>
     <string name="ai_transforming_bn">অনলাইন AI কাজ করছে…</string>
     <string name="ai_transforming_en">Processing with Online AI…</string>
     <string name="scan_title_hint_bn">বই বা পৃষ্ঠার শিরোনাম (ঐচ্ছিক)</string>

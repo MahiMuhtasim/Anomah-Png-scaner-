@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.ViewColumn
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,14 +52,17 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -76,7 +82,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.OcrMode
 import com.example.data.ocr.BookLayoutFormatter
+import com.example.data.ocr.ImageQualityReport
 import com.example.data.ocr.ImageUtils
+import com.example.data.ocr.VisualQualityAnalyzer
 import com.example.ui.theme.AmberGlow
 import com.example.ui.theme.InkNavyDeep
 import com.example.ui.theme.PaperIvory
@@ -123,21 +131,46 @@ fun CropAndAdjustScreen(
     var contrastStrength by remember { mutableFloatStateOf(0.5f) }
 
     var filteredPreviewBitmap by remember(sourceBitmap) { mutableStateOf<ImageBitmap?>(null) }
+    var ownedPreviewBitmap by remember(sourceBitmap) { mutableStateOf<Bitmap?>(null) }
     var isRenderingPreview by remember { mutableStateOf(false) }
+    var qualityReport by remember(sourceBitmap) { mutableStateOf<ImageQualityReport?>(null) }
 
     val baseImageBitmap = remember(sourceBitmap) { sourceBitmap.asImageBitmap() }
     val density = LocalDensity.current
 
+    LaunchedEffect(sourceBitmap) {
+        qualityReport = withContext(Dispatchers.Default) {
+            runCatching { VisualQualityAnalyzer.analyzeBitmapQuality(sourceBitmap) }.getOrNull()
+        }
+    }
+
+    DisposableEffect(sourceBitmap) {
+        onDispose {
+            val old = ownedPreviewBitmap
+            filteredPreviewBitmap = null
+            ownedPreviewBitmap = null
+            if (old != null && old !== sourceBitmap && !old.isRecycled) {
+                old.recycle()
+            }
+        }
+    }
+
     LaunchedEffect(sourceBitmap, showFilterPreview, contrastStrength) {
         if (!showFilterPreview) {
+            val old = ownedPreviewBitmap
             filteredPreviewBitmap = null
+            ownedPreviewBitmap = null
             isRenderingPreview = false
+            if (old != null && old !== sourceBitmap && !old.isRecycled) {
+                withFrameNanos { }
+                if (!old.isRecycled) old.recycle()
+            }
             return@LaunchedEffect
         }
         isRenderingPreview = true
         // Slight debounce while dragging the contrast slider for smooth 60fps interaction
         delay(60L)
-        val rendered = withContext(Dispatchers.Default) {
+        val renderedBitmap = withContext(Dispatchers.Default) {
             val maxSide = max(sourceBitmap.width, sourceBitmap.height)
             val previewSource = if (maxSide > 1000) {
                 val scale = 1000f / maxSide.toFloat()
@@ -157,10 +190,16 @@ fun CropAndAdjustScreen(
             if (previewSource !== sourceBitmap && previewSource !== adaptive && !previewSource.isRecycled) {
                 previewSource.recycle()
             }
-            adaptive.asImageBitmap()
+            adaptive
         }
-        filteredPreviewBitmap = rendered
+        val old = ownedPreviewBitmap
+        ownedPreviewBitmap = renderedBitmap
+        filteredPreviewBitmap = renderedBitmap.asImageBitmap()
         isRenderingPreview = false
+        if (old != null && old !== renderedBitmap && old !== sourceBitmap && !old.isRecycled) {
+            withFrameNanos { }
+            if (!old.isRecycled) old.recycle()
+        }
     }
 
     val displayedBitmap = if (showFilterPreview && filteredPreviewBitmap != null) {
@@ -244,6 +283,74 @@ fun CropAndAdjustScreen(
                 .padding(horizontal = 20.dp, vertical = 2.dp)
         )
 
+        val report = qualityReport
+        AnimatedVisibility(visible = report?.hasAnyWarning == true) {
+            if (report != null) {
+                val warningText = when {
+                    report.suggestedRotationDeg != 0 -> stringResource(
+                        if (isBengaliUi) R.string.quality_rotate_hint_bn else R.string.quality_rotate_hint_en
+                    )
+                    report.isTooDark -> stringResource(
+                        if (isBengaliUi) R.string.quality_dark_warning_bn else R.string.quality_dark_warning_en
+                    )
+                    report.isOverexposed -> stringResource(
+                        if (isBengaliUi) R.string.quality_glare_warning_bn else R.string.quality_glare_warning_en
+                    )
+                    else -> stringResource(
+                        if (isBengaliUi) R.string.quality_blur_warning_bn else R.string.quality_blur_warning_en
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = AmberGlow.copy(alpha = 0.16f),
+                    border = BorderStroke(0.75.dp, AmberGlow.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("crop_quality_warning_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = AmberGlow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = warningText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PaperIvory,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (report.suggestedRotationDeg != 0) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onRotateBitmap() }
+                                    .testTag("crop_quality_rotate_button")
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (isBengaliUi) R.string.quality_rotate_action_bn else R.string.quality_rotate_action_en
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AmberGlow,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Smart Accuracy & Layout Controls Row (Filter Preview, Auto-Align, Smart Wrap, 2-Column)
         Row(
             modifier = Modifier
@@ -253,46 +360,52 @@ fun CropAndAdjustScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                onClick = { showFilterPreview = !showFilterPreview },
-                shape = CircleShape,
-                color = if (showFilterPreview) PaperIvory else Color.White.copy(alpha = 0.10f),
-                border = BorderStroke(
-                    0.75.dp,
-                    if (showFilterPreview) PaperIvory else Color.White.copy(alpha = 0.20f)
-                ),
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .height(36.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(CircleShape)
+                    .clickable { showFilterPreview = !showFilterPreview }
                     .testTag("crop_filter_preview_toggle")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = if (showFilterPreview) PaperIvory else Color.White.copy(alpha = 0.10f),
+                    border = BorderStroke(
+                        0.75.dp,
+                        if (showFilterPreview) PaperIvory else Color.White.copy(alpha = 0.20f)
+                    ),
+                    modifier = Modifier.height(36.dp)
                 ) {
-                    if (isRenderingPreview) {
-                        CircularProgressIndicator(
-                            color = InkNavyDeep,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Contrast,
-                            contentDescription = null,
-                            tint = if (showFilterPreview) InkNavyDeep else Color.White,
-                            modifier = Modifier.size(16.dp)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isRenderingPreview) {
+                            CircularProgressIndicator(
+                                color = InkNavyDeep,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Contrast,
+                                contentDescription = null,
+                                tint = if (showFilterPreview) InkNavyDeep else Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                if (isBengaliUi) R.string.filter_preview_bn else R.string.filter_preview_en
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (showFilterPreview) FontWeight.Bold else FontWeight.Medium,
+                            color = if (showFilterPreview) InkNavyDeep else Color.White,
+                            maxLines = 1
                         )
                     }
-                    Text(
-                        text = stringResource(
-                            if (isBengaliUi) R.string.filter_preview_bn else R.string.filter_preview_en
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (showFilterPreview) FontWeight.Bold else FontWeight.Medium,
-                        color = if (showFilterPreview) InkNavyDeep else Color.White,
-                        maxLines = 1
-                    )
                 }
             }
 
@@ -626,33 +739,40 @@ private fun CropOptionToggleChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (selected) SageSoft.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f),
-        border = BorderStroke(
-            0.75.dp,
-            if (selected) SageSoft.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.18f)
-        ),
-        modifier = modifier.height(36.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Surface(
+            shape = CircleShape,
+            color = if (selected) SageSoft.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f),
+            border = BorderStroke(
+                0.75.dp,
+                if (selected) SageSoft.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.18f)
+            ),
+            modifier = Modifier.height(36.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) SageSoft else Color.White.copy(alpha = 0.72f),
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) SageSoft else Color.White.copy(alpha = 0.78f),
-                maxLines = 1
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) SageSoft else Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (selected) SageSoft else Color.White.copy(alpha = 0.78f),
+                    maxLines = 1
+                )
+            }
         }
     }
 }

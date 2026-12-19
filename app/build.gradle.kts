@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.pagelens.vrmtqw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "MA001"
+    versionCode = 4
+    versionName = "MA004"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

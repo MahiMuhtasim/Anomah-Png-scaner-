@@ -28,8 +28,17 @@ object BengaliOfflineDictionary {
     // Invalid আ + ্য (e.g. আ্যাসিড -> অ্যাসিড, আ্যালকোহল -> অ্যালকোহল)
     private val INVALID_AA_YAPHALA_REGEX = Regex("\u0986\u09CD\u09AF")
 
-    // Visarga mistakenly scanned for colon at end of Bengali intro terms ("হলঃ" -> "হলো:")
-    private val TRAILING_VISARGA_INTRO_REGEX = Regex("(হলো|হল|যথা|যেমন|নিম্নরূপ|কারণ)\u0983(?=\\s|$|[.,])")
+    // Visarga mistakenly scanned for colon at end of Bengali label/intro terms ("হলঃ" -> "হলো:", "সমাধানঃ" -> "সমাধান:")
+    // Strictly anchored at word end so internal visarga ("দুঃখ", "নিঃশব্দ", "পুনঃ") remains untouched.
+    private val TRAILING_VISARGA_INTRO_REGEX = Regex(
+        "(হলো|হল|যথা|যেমন|নিম্নরূপ|কারণ|উদাহরণ|সমাধান|প্রশ্ন|উত্তর|বিষয়|বিষয়|তারিখ|গঠন|সূত্র|উপকরণ|প্রণালি|প্রণালী|পদ্ধতি|নাম|রোল|শ্রেণি|শ্রেণী|শাখা|সংজ্ঞা|লক্ষণ|ফলাফল|সিদ্ধান্ত|সতর্কতা|বিজ্ঞপ্তি|বিশেষ\\s*দ্রষ্টব্য|নোট|মন্তব্য|সর্বমোট|মোট)\u0983(?=\\s|$|[.,])"
+    )
+
+    // Standalone mixed Bengali+ASCII digit tokens caused by OCR confusion (e.g., "১0" -> "১০", "2০" -> "২০", "১l" -> "১১")
+    // Strictly ignores English/chemical tokens like H2O, CO2, pH7.
+    private val MIXED_BN_NUMBER_GLITCH_REGEX = Regex(
+        "(?<![A-Za-z\u0980-\u09FF])(?=[0-9\u09E6-\u09EFlIO]*[\u09E6-\u09EF])(?=[0-9\u09E6-\u09EFlIO]*[0-9lIO])[0-9\u09E6-\u09EFlIO]{2,8}(?![A-Za-z\u0980-\u09FF])"
+    )
 
     // Standalone "এঁ" misread from "ঐ" (e.g. "এঁ দ্রবণ" -> "ঐ দ্রবণ") without touching "এঁকে"/"এঁটো"
     private val STANDALONE_EN_TO_OI_REGEX = Regex("(?<![\u0980-\u09FF])\u098F\u0981(?![\u0980-\u09FF])")
@@ -49,7 +58,7 @@ object BengaliOfflineDictionary {
     )
     private val EN_I_WAS_APOS_REGEX = Regex("(?<![A-Za-z0-9])I['’]was(?![A-Za-z])")
     private val EN_TWO_MISREAD_REGEX = Regex("\\bt(?:wio|vio|vvio)\\b")
-    private val EN_INTO_MISREAD_REGEX = Regex("(?<![A-Za-z])mto(?=\\s+(?:the|a|an|that|this|his|her|their|our|my|your)\\b)")
+    private val EN_INTO_MISREAD_REGEX = Regex("(?<![A-Za-z])[mM]to(?=\\s+(?:the|a|an|that|this|his|her|their|our|my|your)\\b)")
     private val EN_CORN_CALLUS_REGEX = Regex("\\bCom/Callus\\b")
 
     // Fill-in-the-blanks & flowchart arrow spacing normalization
@@ -128,7 +137,6 @@ object BengaliOfflineDictionary {
         "সব্বাঙ্গে" to "সর্বাঙ্গে",
         "তৈযারী" to "তৈয়ারী",
         "গাডি" to "গাভী",
-        "গাভী" to "গাভী",
         "পরিক্ষা" to "পরীক্ষা",
         "পরিক্ষার" to "পরীক্ষার",
         "নমষ্কার" to "নমস্কার",
@@ -240,6 +248,101 @@ object BengaliOfflineDictionary {
         "অন্তভুক্ত" to "অন্তর্ভুক্ত",
         "স্বরন" to "স্মরণ",
 
+        // Phase 2 expansion: History, Civics, Geography, ICT, Grammar, Biology & Commerce
+        "সংবিধানক" to "সংবিধানের",
+        "স্বাধিনতা" to "স্বাধীনতা",
+        "স্বাধিনতার" to "স্বাধীনতার",
+        "মুক্তিযুদ্ব" to "মুক্তিযুদ্ধ",
+        "গণতন্ত" to "গণতন্ত্র",
+        "অথনীতি" to "অর্থনীতি",
+        "অথনৈতিক" to "অর্থনৈতিক",
+        "ভৌগলিক" to "ভৌগোলিক",
+        "ভৌগোলীক" to "ভৌগোলিক",
+        "পরিবেশগত" to "পরিবেশগত",
+        "জলবাযু" to "জলবায়ু",
+        "প্রাকৃতিক" to "প্রাকৃতিক",
+        "প্রাকৃর্তিক" to "প্রাকৃতিক",
+        "সৌরজগত" to "সৌরজগৎ",
+        "কম্পিউটারের" to "কম্পিউটারের",
+        "কম্পিঊটার" to "কম্পিউটার",
+        "ইন্টারনেট" to "ইন্টারনেট",
+        "সফটওয়্যার" to "সফটওয়্যার",
+        "তথ্যপ্রযুত্তি" to "তথ্যপ্রযুক্তি",
+        "তথ্যপ্রযুক্তী" to "তথ্যপ্রযুক্তি",
+        "প্রযুত্তি" to "প্রযুক্তি",
+        "প্রযুক্তী" to "প্রযুক্তি",
+        "কোষপ্রাচির" to "কোষপ্রাচীর",
+        "মাইটোকন্ড্রিয়া" to "মাইটোকন্ড্রিয়া",
+        "মাইটেকন্ড্রিয়া" to "মাইটোকন্ড্রিয়া",
+        "প্রোটোপাজম" to "প্রোটোপ্লাজম",
+        "ক্লোরোপাস্ট" to "ক্লোরোপ্লাস্ট",
+        "নিউকিয়াস" to "নিউক্লিয়াস",
+        "নিউকিয়াস" to "নিউক্লিয়াস",
+        "অক্সিজন" to "অক্সিজেন",
+        "হাইড্রোজন" to "হাইড্রোজেন",
+        "নাইট্রোজন" to "নাইট্রোজেন",
+        "কার্বনডাইঅক্সাইড" to "কার্বন ডাই-অক্সাইড",
+        "সালোকসংশেষণ" to "সালোকসংশ্লেষণ",
+        "সালোকসংশ্লেষন" to "সালোকসংশ্লেষণ",
+        "হৃৎপিন্ড" to "হৃৎপিণ্ড",
+        "ফুসফূস" to "ফুসফুস",
+        "মস্তিষ্কের" to "মস্তিষ্কের",
+        "মস্তিস্ক" to "মস্তিষ্ক",
+        "সমীক্ষন" to "সমীক্ষণ",
+        "ব্যাকরন" to "ব্যাকরণ",
+        "ব্যাকরনের" to "ব্যাকরণের",
+        "বানানরীতি" to "বানানরীতি",
+        "বিভক্তী" to "বিভক্তি",
+        "প্রতিশব্দটি" to "প্রতিশব্দটি",
+        "বিপরীতাথক" to "বিপরীতার্থক",
+        "সমানার্থক" to "সমার্থক",
+        "অন্যতম" to "অন্যতম",
+        "অন্যতমঁ" to "অন্যতম",
+        "উল্যেখ" to "উল্লেখ",
+        "উলেখ" to "উল্লেখ",
+        "পর্যবেক্ষন" to "পর্যবেক্ষণ",
+        "নিয়ন্ত্রণ" to "নিয়ন্ত্রণ",
+        "নিয়নত্রণ" to "নিয়ন্ত্রণ",
+        "প্রতিষ্ঠাতা" to "প্রতিষ্ঠাতা",
+        "প্রতিষ্টাতা" to "প্রতিষ্ঠাতা",
+        "প্রতিষ্ঠান" to "প্রতিষ্ঠান",
+        "প্রতিষ্টান" to "প্রতিষ্ঠান",
+        "উপস্থাপন" to "উপস্থাপন",
+        "উপস্থাপনা" to "উপস্থাপনা",
+        "শিল্পাচার্য" to "শিল্পাচার্য",
+        "জয়নুল" to "জয়নুল",
+        "প্রত্যক্ষ" to "প্রত্যক্ষ",
+        "পরোক্ষ" to "পরোক্ষ",
+        "আকস্মিক" to "আকস্মিক",
+        "আবশ্যিক" to "আবশ্যিক",
+        "প্রাসংগিক" to "প্রাসঙ্গিক",
+        "সামাজিক" to "সামাজিক",
+        "সামাজীক" to "সামাজিক",
+        "রাজনৈতিক" to "রাজনৈতিক",
+        "রাজনৈতীক" to "রাজনৈতিক",
+        "সাংস্কৃতিক" to "সাংস্কৃতিক",
+        "সাংস্কৃতীক" to "সাংস্কৃতিক",
+        "ঐতিহাসিক" to "ঐতিহাসিক",
+        "ঐতিহাসীক" to "ঐতিহাসিক",
+        "পারিপার্শ্বিক" to "পারিপার্শ্বিক",
+        "পারিপাশ্বিক" to "পারিপার্শ্বিক",
+        "আন্তর্জাতিক" to "আন্তর্জাতিক",
+        "আন্তজাতিক" to "আন্তর্জাতিক",
+        "পরিসংখ্যান" to "পরিসংখ্যান",
+        "পরিসংখান" to "পরিসংখ্যান",
+        "সমীকরণটি" to "সমীকরণটি",
+        "সমীকরনটি" to "সমীকরণটি",
+        "চতুভুজ" to "চতুর্ভুজ",
+        "ত্রিভুজটি" to "ত্রিভুজটি",
+        "ত্রিভৃজ" to "ত্রিভুজ",
+        "বর্গক্ষেএ" to "বর্গক্ষেত্র",
+        "আয়তক্ষেএ" to "আয়তক্ষেত্র",
+        "ক্ষেএফল" to "ক্ষেত্রফল",
+        "পরিসীমা" to "পরিসীমা",
+        "পরীসীমা" to "পরিসীমা",
+        "সমকোণী" to "সমকোণী",
+        "সমকোনী" to "সমকোণী",
+
         // Common accidentally fused two-word pairs from tight book kerning
         "দেখিতেপায়" to "দেখিতে পায়",
         "তাহারটাক" to "তাহার টাক",
@@ -305,6 +408,27 @@ object BengaliOfflineDictionary {
         text = STANDALONE_EN_TO_OI_REGEX.replace(text, "\u0990")
         text = JAMMED_DEGREE_TEMP_REGEX.replace(text, "$1° $2")
         text = SPACED_DEGREE_SYMBOL_REGEX.replace(text, "$1°$2")
+        text = MIXED_BN_NUMBER_GLITCH_REGEX.replace(text) { m ->
+            val sb = StringBuilder(m.value.length)
+            for (ch in m.value) {
+                sb.append(
+                    when (ch) {
+                        '0', 'O' -> '০'
+                        '1', 'l', 'I' -> '১'
+                        '2' -> '২'
+                        '3' -> '৩'
+                        '4' -> '৪'
+                        '5' -> '৫'
+                        '6' -> '৬'
+                        '7' -> '৭'
+                        '8' -> '৮'
+                        '9' -> '৯'
+                        else -> ch
+                    }
+                )
+            }
+            sb.toString()
+        }
         text = correctEnglishOcrLine(text)
 
         if (isScienceMathContext) {
@@ -315,6 +439,11 @@ object BengaliOfflineDictionary {
             text = UNIT_POWER3_REGEX.replace(text, "$1³")
             val hasMathOperatorOnLine = text.any { it == '=' || it == '+' || it == '−' || it == '×' || it == '÷' }
             if (hasMathOperatorOnLine) {
+                text = text
+                    .replace("+-", "±")
+                    .replace("!=", "≠")
+                    .replace("<=", "≤")
+                    .replace(">=", "≥")
                 text = ALGEBRA_POWER2_REGEX.replace(text, "$1²")
                 text = ALGEBRA_POWER3_REGEX.replace(text, "$1³")
             }
@@ -333,7 +462,9 @@ object BengaliOfflineDictionary {
         var text = EN_I_WAS_APOS_REGEX.replace(line, "I was")
         text = EN_PRONOUN_MISREAD_REGEX.replace(text, "I")
         text = EN_TWO_MISREAD_REGEX.replace(text, "two")
-        text = EN_INTO_MISREAD_REGEX.replace(text, "into")
+        text = EN_INTO_MISREAD_REGEX.replace(text) { m ->
+            if (m.value.first().isUpperCase()) "Into" else "into"
+        }
         text = EN_CORN_CALLUS_REGEX.replace(text, "Corn/Callus")
         text = FILL_BLANK_UNDERSCORE_REGEX.replace(text, "______")
         text = FILL_BLANK_DOTS_REGEX.replace(text, "______")

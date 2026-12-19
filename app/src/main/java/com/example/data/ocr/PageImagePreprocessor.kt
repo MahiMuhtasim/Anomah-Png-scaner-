@@ -52,13 +52,15 @@ object PageImagePreprocessor {
     fun detectBorderedTableGrids(
         gray: IntArray,
         width: Int,
-        height: Int
+        height: Int,
+        inkMaskOverride: BooleanArray? = null
     ): List<TableGridRect> {
         if (width < 120 || height < 90 || gray.size < width * height) return emptyList()
 
         val minHSpan = max(64, (width * 0.20f).roundToInt())
         val minVSpan = max(40, (height * 0.055f).roundToInt())
-        val inkThresh = 160
+        val inkMask = inkMaskOverride?.takeIf { it.size >= width * height }
+            ?: computeAdaptiveInkMask(gray, width, height)
 
         // 1. Collect thin horizontal continuous dark runs
         val rawHRules = mutableListOf<RuleBand>()
@@ -66,13 +68,13 @@ object PageImagePreprocessor {
             val rowOff = y * width
             var x = 0
             while (x < width) {
-                if (gray[rowOff + x] < inkThresh) {
+                if (inkMask[rowOff + x]) {
                     val startX = x
                     var gap = 0
                     var lastDarkX = x
                     x++
                     while (x < width) {
-                        if (gray[rowOff + x] < inkThresh) {
+                        if (inkMask[rowOff + x]) {
                             lastDarkX = x
                             gap = 0
                         } else {
@@ -99,13 +101,13 @@ object PageImagePreprocessor {
         for (x in 0 until width) {
             var y = 0
             while (y < height) {
-                if (gray[y * width + x] < inkThresh) {
+                if (inkMask[y * width + x]) {
                     val startY = y
                     var gap = 0
                     var lastDarkY = y
                     y++
                     while (y < height) {
-                        if (gray[y * width + x] < inkThresh) {
+                        if (inkMask[y * width + x]) {
                             lastDarkY = y
                             gap = 0
                         } else {
@@ -207,7 +209,7 @@ object PageImagePreprocessor {
                         var sx = boxLeft + 2
                         while (sx < boxRight - 2) {
                             totalSamples++
-                            if (gray[rowOff + sx] < inkThresh) darkSamples++
+                            if (inkMask[rowOff + sx]) darkSamples++
                             sx += stepX
                         }
                         sy += stepY
@@ -298,11 +300,12 @@ object PageImagePreprocessor {
         gray: IntArray,
         width: Int,
         height: Int,
-        tables: List<TableGridRect>
+        tables: List<TableGridRect>,
+        inkMaskOverride: BooleanArray? = null
     ) {
         if (tables.isEmpty() || gray.size < width * height) return
-        val lineInkThresh = 175
-        val clearPaperThresh = 175
+        val inkMask = inkMaskOverride?.takeIf { it.size >= width * height }
+            ?: computeAdaptiveInkMask(gray, width, height)
 
         for (table in tables) {
             val x0 = table.left.coerceIn(0, width - 1)
@@ -318,7 +321,7 @@ object PageImagePreprocessor {
                     var darkRunTop = -1
                     var darkRunBot = -1
                     for (y in bandTop..bandBot) {
-                        if (gray[y * width + x] < lineInkThresh) {
+                        if (inkMask[y * width + x]) {
                             if (darkRunTop < 0) darkRunTop = y
                             darkRunBot = y
                         }
@@ -326,8 +329,8 @@ object PageImagePreprocessor {
                     if (darkRunTop >= 0 && (darkRunBot - darkRunTop + 1) <= 5) {
                         val aboveY = darkRunTop - 2
                         val belowY = darkRunBot + 2
-                        val aboveBright = aboveY < 0 || gray[aboveY * width + x] >= clearPaperThresh
-                        val belowBright = belowY >= height || gray[belowY * width + x] >= clearPaperThresh
+                        val aboveBright = aboveY < 0 || !inkMask[aboveY * width + x]
+                        val belowBright = belowY >= height || !inkMask[belowY * width + x]
                         if (aboveBright && belowBright) {
                             for (y in darkRunTop..darkRunBot) {
                                 gray[y * width + x] = 255
@@ -346,7 +349,7 @@ object PageImagePreprocessor {
                     var darkRunLeft = -1
                     var darkRunRight = -1
                     for (x in bandLeft..bandRight) {
-                        if (gray[rowOff + x] < lineInkThresh) {
+                        if (inkMask[rowOff + x]) {
                             if (darkRunLeft < 0) darkRunLeft = x
                             darkRunRight = x
                         }
@@ -354,8 +357,8 @@ object PageImagePreprocessor {
                     if (darkRunLeft >= 0 && (darkRunRight - darkRunLeft + 1) <= 5) {
                         val leftX = darkRunLeft - 2
                         val rightX = darkRunRight + 2
-                        val leftBright = leftX < 0 || gray[rowOff + leftX] >= clearPaperThresh
-                        val rightBright = rightX >= width || gray[rowOff + rightX] >= clearPaperThresh
+                        val leftBright = leftX < 0 || !inkMask[rowOff + leftX]
+                        val rightBright = rightX >= width || !inkMask[rowOff + rightX]
                         if (leftBright && rightBright) {
                             for (x in darkRunLeft..darkRunRight) {
                                 gray[rowOff + x] = 255
@@ -368,15 +371,195 @@ object PageImagePreprocessor {
     }
 
     /**
+     * Computes a lighting-invariant binary ink mask over [gray] using a fast integral image so
+     * dim camera shadows, cream paper, or vignette gradients are never mistaken for dense ink,
+     * while true dark strokes and halftone/textured graphics remain crisp.
+     */
+    fun computeAdaptiveInkMask(
+        gray: IntArray,
+        width: Int,
+        height: Int
+    ): BooleanArray {
+        val total = width * height
+        val mask = BooleanArray(total)
+        if (width < 8 || height < 8 || gray.size < total) return mask
+
+        val integral = LongArray(total)
+        for (y in 0 until height) {
+            var rowSum = 0L
+            val rowOff = y * width
+            for (x in 0 until width) {
+                val idx = rowOff + x
+                rowSum += gray[idx].toLong()
+                integral[idx] = if (y == 0) rowSum else integral[idx - width] + rowSum
+            }
+        }
+
+        val winR = (min(width, height) / 26).coerceIn(12, 34)
+        for (y in 0 until height) {
+            val y1 = max(0, y - winR)
+            val y2 = min(height - 1, y + winR)
+            val rowOff = y * width
+            val up2 = max(0, y - 2) * width
+            for (x in 0 until width) {
+                val x1 = max(0, x - winR)
+                val x2 = min(width - 1, x + winR)
+                val count = ((x2 - x1 + 1) * (y2 - y1 + 1)).coerceAtLeast(1)
+
+                var sum = integral[y2 * width + x2]
+                if (x1 > 0) sum -= integral[y2 * width + (x1 - 1)]
+                if (y1 > 0) sum -= integral[(y1 - 1) * width + x2]
+                if (x1 > 0 && y1 > 0) sum += integral[(y1 - 1) * width + (x1 - 1)]
+
+                val localMean = (sum / count).toInt()
+                val idx = rowOff + x
+                val lum = gray[idx]
+                val localDrop = localMean - lum
+                val isHardBlack = lum < 72
+                val isLocalInk = localDrop >= 16 && lum < 210
+                val isTexturedHalftone = if (lum < 170) {
+                    val left2 = gray[rowOff + max(0, x - 2)]
+                    val top2 = gray[up2 + x]
+                    abs(lum - left2) >= 14 || abs(lum - top2) >= 14
+                } else {
+                    false
+                }
+                mask[idx] = isHardBlack || isLocalInk || isTexturedHalftone
+            }
+        }
+        return mask
+    }
+
+    /**
+     * Checks whether a candidate bounding box exhibits horizontal printed text-line cadence
+     * (multiple alternating active glyph rows and white inter-line gaps with >= 5 stroke runs per row)
+     * across vertical strips so slightly tilted or dense text paragraphs are never masked as figures.
+     */
+    fun looksLikePrintedTextBlock(
+        inkMask: BooleanArray,
+        pageWidth: Int,
+        x0: Int,
+        y0: Int,
+        x1: Int,
+        y1: Int,
+        pageHeight: Int = 0
+    ): Boolean {
+        val bw = (x1 - x0).coerceAtLeast(1)
+        val bh = (y1 - y0).coerceAtLeast(1)
+        if (inkMask.isEmpty() || bw < 20 || bh < 14) return false
+
+        fun analyzeStrip(sx0: Int, sx1: Int): Triple<Int, Float, Int> {
+            val sw = (sx1 - sx0).coerceAtLeast(1)
+            val rowStep = (bh / 64).coerceAtLeast(1)
+            val transitionsList = mutableListOf<Int>()
+            var whiteRows = 0
+            var sampledRows = 0
+            var bandCount = 0
+            var inActiveBand = false
+
+            var y = y0
+            while (y < y1) {
+                sampledRows++
+                val off = y * pageWidth
+                var rowDark = 0
+                var transitions = 0
+                var inRun = false
+                for (x in sx0 until sx1) {
+                    if (inkMask[off + x]) {
+                        rowDark++
+                        if (!inRun) {
+                            transitions++
+                            inRun = true
+                        }
+                    } else {
+                        inRun = false
+                    }
+                }
+                val rowRatio = rowDark.toFloat() / sw.toFloat()
+                if (rowRatio < 0.022f) {
+                    whiteRows++
+                    inActiveBand = false
+                } else {
+                    transitionsList.add(transitions)
+                    if (!inActiveBand && transitions >= 3) {
+                        bandCount++
+                        inActiveBand = true
+                    }
+                }
+                y += rowStep
+            }
+
+            if (transitionsList.isEmpty() || sampledRows == 0) {
+                return Triple(0, 0f, 0)
+            }
+            transitionsList.sort()
+            val medianTransitions = transitionsList[transitionsList.size / 2]
+            val whiteRowRatio = whiteRows.toFloat() / sampledRows.toFloat()
+            return Triple(bandCount, whiteRowRatio, medianTransitions)
+        }
+
+        // Total density over the candidate box
+        val rowStep = (bh / 48).coerceAtLeast(1)
+        val colStep = (bw / 48).coerceAtLeast(1)
+        var darkSamples = 0
+        var totalSamples = 0
+        var sy = y0
+        while (sy < y1) {
+            val off = sy * pageWidth
+            var sx = x0
+            while (sx < x1) {
+                totalSamples++
+                if (inkMask[off + sx]) darkSamples++
+                sx += colStep
+            }
+            sy += rowStep
+        }
+        val density = if (totalSamples > 0) darkSamples.toFloat() / totalSamples.toFloat() else 0f
+        if (density !in 0.018f..0.48f) return false
+
+        val (fullBands, fullWhiteRatio, fullMedianTrans) = analyzeStrip(x0, x1)
+
+        // Single or double-line wide text heading / banner
+        val maxHeadingH = if (pageHeight > 0) pageHeight * 0.14f else 180f
+        if (bw > bh * 2.6f && bh <= maxHeadingH && fullMedianTrans >= 5) {
+            return true
+        }
+
+        // Standard multi-line paragraph (full width)
+        if (fullMedianTrans >= 5 && fullWhiteRatio >= 0.08f && fullBands >= 2) {
+            return true
+        }
+
+        // Multi-strip check handles slightly tilted (1-3 deg) pages where full-width white gaps blur
+        if (bw >= 150) {
+            val third = bw / 3
+            val strips = listOf(
+                x0 to (x0 + third),
+                (x0 + third) to (x0 + third * 2),
+                (x0 + third * 2) to x1
+            )
+            val textLikeStrips = strips.count { (sx0, sx1) ->
+                val (bands, whiteRatio, medTrans) = analyzeStrip(sx0, sx1)
+                bands >= 2 && whiteRatio >= 0.09f && medTrans >= 4
+            }
+            if (textLikeStrips >= 2) return true
+        }
+
+        return false
+    }
+
+    /**
      * Detects dense illustrations, shaded figures, bar charts, or dark diagram blocks so they
-     * can be masked to white before OCR runs, while strictly sparing normal text paragraphs
-     * and bordered text callout boxes (which contain regular horizontal inter-line white bands).
+     * can be masked to white before OCR runs, while strictly sparing normal text paragraphs,
+     * camera shadows, and bordered text tables.
      */
     fun detectDenseDiagramTileMask(
         gray: IntArray,
         width: Int,
         height: Int,
-        tileSizeOverride: Int? = null
+        tileSizeOverride: Int? = null,
+        inkMaskOverride: BooleanArray? = null,
+        excludedTables: List<TableGridRect> = emptyList()
     ): DiagramTileMask {
         val tileSize = tileSizeOverride ?: (min(width, height) / 36).coerceIn(16, 44)
         val cols = width / tileSize
@@ -384,6 +567,7 @@ object PageImagePreprocessor {
         val empty = DiagramTileMask(tileSize, cols, rows, BooleanArray(max(1, cols * rows)))
         if (cols < 6 || rows < 6 || gray.size < width * height) return empty
 
+        val inkMask = inkMaskOverride ?: computeAdaptiveInkMask(gray, width, height)
         val tileCount = cols * rows
         val tileDensity = FloatArray(tileCount)
         for (ty in 0 until rows) {
@@ -396,7 +580,7 @@ object PageImagePreprocessor {
                 for (y in yStart until yEnd) {
                     val off = y * width
                     for (x in xStart until xEnd) {
-                        if (gray[off + x] < 155) dark++
+                        if (inkMask[off + x]) dark++
                     }
                 }
                 tileDensity[ty * cols + tx] = dark.toFloat() / (tileSize * tileSize).toFloat()
@@ -406,9 +590,10 @@ object PageImagePreprocessor {
         val masked = BooleanArray(tileCount)
         val visited = BooleanArray(tileCount)
         val queue = IntArray(tileCount)
+        val pageArea = width.toLong() * height.toLong()
 
         for (start in 0 until tileCount) {
-            if (visited[start] || tileDensity[start] < 0.42f) continue
+            if (visited[start] || tileDensity[start] < 0.44f) continue
             var head = 0
             var tail = 0
             queue[tail++] = start
@@ -439,7 +624,7 @@ object PageImagePreprocessor {
                     if (ty < rows - 1) cur + cols else -1
                 )
                 for (n in neighbors) {
-                    if (n >= 0 && !visited[n] && tileDensity[n] >= 0.30f) {
+                    if (n >= 0 && !visited[n] && tileDensity[n] >= 0.32f) {
                         visited[n] = true
                         queue[tail++] = n
                     }
@@ -451,21 +636,34 @@ object PageImagePreprocessor {
             val avgDensity = densitySum / component.size.toFloat()
 
             // Must be substantially larger than a single heading glyph and genuinely dense
-            if (spanCols >= 3 && spanRows >= 3 && component.size >= 7 && avgDensity >= 0.38f) {
-                // Verify it does not have periodic white text-line gaps across the full height
+            if (spanCols >= 3 && spanRows >= 3 && component.size >= 7 && avgDensity >= 0.40f) {
                 val x0 = minTx * tileSize
                 val x1 = min(width, (maxTx + 1) * tileSize)
                 val y0 = minTy * tileSize
                 val y1 = min(height, (maxTy + 1) * tileSize)
                 val boxW = (x1 - x0).coerceAtLeast(1)
                 val boxH = (y1 - y0).coerceAtLeast(1)
+                val boxArea = boxW.toLong() * boxH.toLong()
+
+                // Never wipe out most of a page or a bordered text table or printed text paragraphs
+                val coversWholePage = boxArea >= (pageArea * 0.52f).toLong() ||
+                    (boxW > width * 0.80f && boxH > height * 0.65f)
+                val overlapsTable = excludedTables.any { table ->
+                    val iw = (min(x1, table.right) - max(x0, table.left)).coerceAtLeast(0)
+                    val ih = (min(y1, table.bottom) - max(y0, table.top)).coerceAtLeast(0)
+                    val inter = iw.toLong() * ih.toLong()
+                    inter > 0L && (inter.toFloat() / boxArea.toFloat() >= 0.40f)
+                }
+                if (coversWholePage || overlapsTable) continue
+
+                if (looksLikePrintedTextBlock(inkMask, width, x0, y0, x1, y1, height)) continue
 
                 var whiteRowCount = 0
                 for (y in y0 until y1) {
                     val off = y * width
                     var rowDark = 0
                     for (x in x0 until x1) {
-                        if (gray[off + x] < 155) rowDark++
+                        if (inkMask[off + x]) rowDark++
                     }
                     if (rowDark.toFloat() / boxW.toFloat() < 0.035f) {
                         whiteRowCount++
@@ -486,8 +684,18 @@ object PageImagePreprocessor {
     /**
      * Clears detected dense graphic tiles directly in [gray] to white (255).
      */
-    fun maskDenseDiagramsInPlace(gray: IntArray, width: Int, height: Int) {
-        val result = detectDenseDiagramTileMask(gray, width, height)
+    fun maskDenseDiagramsInPlace(
+        gray: IntArray,
+        width: Int,
+        height: Int,
+        excludedTables: List<TableGridRect> = emptyList()
+    ) {
+        val result = detectDenseDiagramTileMask(
+            gray = gray,
+            width = width,
+            height = height,
+            excludedTables = excludedTables
+        )
         val tile = result.tileSize
         for (ty in 0 until result.rows) {
             for (tx in 0 until result.cols) {

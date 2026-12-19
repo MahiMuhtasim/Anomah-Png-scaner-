@@ -164,4 +164,28 @@ object NoteWorkspaceCodec {
     fun deleteAllOutputFiles(outputsData: String) {
         parseOutputs(outputsData).forEach { deleteOutputFile(it) }
     }
+
+    /**
+     * Deletes local source page photos belonging strictly inside `<filesDir>/scans/`
+     * so deleted notes never leak orphan scan images while external paths remain untouched.
+     */
+    fun deleteAllSourceFiles(
+        filesDir: File,
+        sourcePathsData: String,
+        fallbackImagePath: String? = null
+    ) {
+        val allowedRoot = runCatching {
+            File(filesDir, "scans").canonicalPath + File.separator
+        }.getOrNull() ?: return
+        parseSourcePaths(sourcePathsData, fallbackImagePath).forEach { path ->
+            runCatching {
+                val f = File(path)
+                val canonical = f.canonicalPath
+                if (canonical.startsWith(allowedRoot) && f.exists()) {
+                    f.delete()
+                }
+            }
+        }
+    }
 }
+

@@ -58,7 +58,7 @@ object BookLayoutFormatter {
         source: Bitmap,
         autoDeskew: Boolean = true
     ): Bitmap {
-        val scaled = upscaleForOcrIfSmall(source)
+        val scaled = VisualQualityAnalyzer.upscaleAndSharpenIfSmallText(source)
         val deskewed = if (autoDeskew) {
             deskewBookPage(scaled).also {
                 if (it !== scaled && scaled !== source && !scaled.isRecycled) {
@@ -103,20 +103,6 @@ object BookLayoutFormatter {
             thresholded.recycle()
         }
         return padded
-    }
-
-    private fun upscaleForOcrIfSmall(source: Bitmap): Bitmap {
-        val w = source.width
-        val h = source.height
-        val maxSide = max(w, h)
-        if (maxSide >= 1800) return source
-
-        val targetMax = 2000f
-        val scale = (targetMax / maxSide.toFloat()).coerceAtMost(2.5f)
-        val targetW = (w * scale).toInt().coerceAtLeast(1)
-        val targetH = (h * scale).toInt().coerceAtLeast(1)
-        if (targetW.toLong() * targetH.toLong() > 6_200_000L) return source
-        return Bitmap.createScaledBitmap(source, targetW, targetH, true)
     }
 
     private fun addWhiteMargin(source: Bitmap, marginPx: Int): Bitmap {
@@ -318,12 +304,25 @@ object BookLayoutFormatter {
             lum[i] = (299 * r + 587 * g + 114 * b) / 1000
         }
 
-        // 1b. Mask out dense graphs, charts, and illustrations to pure white (255) before OCR
-        PageImagePreprocessor.maskDenseDiagramsInPlace(lum, width, height)
+        // 1a. Remove solid dark scanner borders & spiral-binding punch holes strictly in outer 6% margins
+        VisualQualityAnalyzer.stripDarkMarginsAndSpiralHolesInPlace(lum, width, height)
 
-        // 1c. Detect physically bordered tables and erase thin border grid lines safely before OCR
-        val detectedTableGrids = PageImagePreprocessor.detectBorderedTableGrids(lum, width, height)
-        PageImagePreprocessor.eraseTableBorderLinesForOcr(lum, width, height, detectedTableGrids)
+        // 1b. Detect physically bordered tables and erase ONLY thin grid rule lines safely before OCR.
+        // Never erase dense/shaded regions prior to OCR (text-first architecture extracts all text first).
+        val adaptiveInkMask = PageImagePreprocessor.computeAdaptiveInkMask(lum, width, height)
+        val detectedTableGrids = PageImagePreprocessor.detectBorderedTableGrids(
+            gray = lum,
+            width = width,
+            height = height,
+            inkMaskOverride = adaptiveInkMask
+        )
+        PageImagePreprocessor.eraseTableBorderLinesForOcr(
+            gray = lum,
+            width = width,
+            height = height,
+            tables = detectedTableGrids,
+            inkMaskOverride = adaptiveInkMask
+        )
 
         // 2. Gentle 3x3 noise-taming smoothing (tames paper grain & JPEG speckles without blurring matra)
         val smooth = IntArray(totalPixels)
@@ -724,13 +723,35 @@ object BookLayoutFormatter {
     }
 
     private val RUNNING_PAGE_HEADER_REGEX = Regex(
-        "^(?:(?:পৃষ্ঠা|পৃ\\.|Page)\\s*[0-9\u09E6-\u09EF]{1,4}|[0-9\u09E6-\u09EF]{1,4})$",
+        "^(?:(?:পৃষ্ঠা|পৃ\\.|Page)\\s*[0-9\u09E6-\u09EF]{1,4}(?:\\s*(?:এর|of)\\s*[0-9\u09E6-\u09EF]{1,4})?|[-–—]\\s*[0-9\u09E6-\u09EF]{1,4}\\s*[-–—]|[0-9\u09E6-\u09EF]{1,4}|ফর্মানং\\s*[0-9\u09E6-\u09EF\\-–/]+)$",
         RegexOption.IGNORE_CASE
     )
 
+    private fun isFuzzyDuplicateHeader(a: String, b: String): Boolean {
+        val na = a.trim().lowercase().replace(Regex("\\s+"), " ")
+        val nb = b.trim().lowercase().replace(Regex("\\s+"), " ")
+        if (na.length !in 4..48 || nb.length !in 4..48) return false
+        if (na == nb) return true
+        val maxLen = maxOf(na.length, nb.length)
+        if (kotlin.math.abs(na.length - nb.length) > (maxLen * 0.25f).toInt().coerceAtLeast(2)) return false
+        val prev = IntArray(nb.length + 1) { it }
+        val curr = IntArray(nb.length + 1)
+        for (i in 1..na.length) {
+            curr[0] = i
+            for (j in 1..nb.length) {
+                val cost = if (na[i - 1] == nb[j - 1]) 0 else 1
+                curr[j] = minOf(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            }
+            System.arraycopy(curr, 0, prev, 0, prev.size)
+        }
+        val dist = prev[nb.length]
+        val similarity = 1f - (dist.toFloat() / maxLen.toFloat())
+        return similarity >= 0.80f
+    }
+
     /**
      * Stitches consecutive scanned book pages seamlessly:
-     * - Strips redundant running header / standalone page numbers repeated at the top of page N+1.
+     * - Strips redundant exact or fuzzy near-duplicate running headers & page numbers/footers.
      * - If the previous page ended mid-sentence (no terminal stop) and the next page does not
      *   open with a new heading/question/table/list/box, continues the exact same paragraph smoothly.
      * - Otherwise inserts a clean page divider.
@@ -751,7 +772,7 @@ object BookLayoutFormatter {
             .firstOrNull { it.isNotEmpty() && !FigureDocumentParser.isStandaloneFigureToken(it) }
             .orEmpty()
 
-        // Strip repeated short running book title or standalone top page number from top of next page
+        // Strip repeated exact/fuzzy short running book title or standalone top page number from top of next page
         while (nextLines.size > 1) {
             val top = nextLines.first().trim()
             if (top.isEmpty()) {
@@ -759,11 +780,25 @@ object BookLayoutFormatter {
                 continue
             }
             val matchesRunningPageNum = RUNNING_PAGE_HEADER_REGEX.matches(top)
-            val matchesPrevRunningHeader = top.length in 3..45 &&
-                prevFirstHeader.equals(top, ignoreCase = true) &&
-                !FigureDocumentParser.isStandaloneFigureToken(top)
+            val matchesPrevRunningHeader = top.length in 3..48 &&
+                !FigureDocumentParser.isStandaloneFigureToken(top) &&
+                (prevFirstHeader.equals(top, ignoreCase = true) || isFuzzyDuplicateHeader(prevFirstHeader, top))
             if (matchesRunningPageNum || matchesPrevRunningHeader) {
                 nextLines.removeAt(0)
+            } else {
+                break
+            }
+        }
+
+        // Strip trailing standalone page number / metadata footer from bottom of next page
+        while (nextLines.size > 1) {
+            val bot = nextLines.last().trim()
+            if (bot.isEmpty()) {
+                nextLines.removeAt(nextLines.lastIndex)
+                continue
+            }
+            if (RUNNING_PAGE_HEADER_REGEX.matches(bot)) {
+                nextLines.removeAt(nextLines.lastIndex)
             } else {
                 break
             }
@@ -821,7 +856,9 @@ object BookLayoutFormatter {
     private val INLINE_SPECK_TIGHT_COLON_BN_REGEX = Regex("([\u0985-\u09DC\u09DF]{2,}):(?=[\u0985-\u09DC\u09DF])")
     private val MID_LINE_SPECK_COLON_BN_REGEX = Regex("(?<=\\s)([\u0985-\u09DC\u09DF]{2,}):\\s+(?=[\u0985-\u09DC\u09DF])")
     private val TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX = Regex("([\u0964?!])[.,:;]+")
-    private val TRAILING_COLON_SEMI_BN_LINE_REGEX = Regex("([\u0980-\u09FF])(?:;+|(?<!হলো|হল|যথা|যেমন|নিম্নরূপ|আছে|হয়|হয়):+)$")
+    private val TRAILING_COLON_SEMI_BN_LINE_REGEX = Regex(
+        "([\u0980-\u09FF])(?:;+|(?<!হলো|হল|যথা|যেমন|নিম্নরূপ|আছে|হয়|হয়|উপকরণ|প্রণালি|প্রণালী|পদ্ধতি|পরিবেশন|সমাধান|উদাহরণ|গঠন|সিলেবাস|পাঠ্যক্রম|বিষয়|বিষয়|তারিখ|প্রশ্ন|উত্তর|সংজ্ঞা|সূত্র|মোট|সর্বমোট|টাকা|বিল|নাম|রোল|শ্রেণি|শ্রেণী|শাখা|নোট|বিজ্ঞপ্তি|লক্ষণ|ফলাফল|সিদ্ধান্ত|সতর্কতা|করণীয়|করণীয়|তালিকা|পার্থক্য|বৈশিষ্ট্য|কারণ|উপসংহার|ব্যাখ্যা|প্রমাণ|উদ্দীপক|বিবরণ|অংশ|উদ্দেশ্য|শিখনফল|কাজ):+)$"
+    )
     private val REPEATED_PUNCT_BURST_REGEX = Regex("[.:;]{2,}")
     private val NUMBER_COLON_NOISE_REGEX = Regex(
         "(^|\\s)(?:[0-9\u09E6-\u09EF]+:[0-9\u09E6-\u09EF:]*:|(?:[0-9]+:[\u09E6-\u09EF]+|[\u09E6-\u09EF]+:[0-9]+)[0-9\u09E6-\u09EF:]*)(?=\\s|$)"
@@ -835,25 +872,39 @@ object BookLayoutFormatter {
      */
     fun postProcessOfflineText(raw: String, isBengaliMode: Boolean): String {
         val isScienceMathPage = BengaliOfflineDictionary.detectScienceMathContext(raw)
-        val cleanedLines = raw
-            .replace("\r\n", "\n")
-            .lines()
-            .mapNotNull { line ->
-                val trimmed = line.trim()
-                if (trimmed.isEmpty()) return@mapNotNull ""
-                if (FigureDocumentParser.isStandaloneFigureToken(trimmed)) return@mapNotNull trimmed
-                if (NOISE_ONLY_LINE_REGEX.matches(trimmed)) return@mapNotNull null
+        val rawLines = raw.replace("\r\n", "\n").lines()
+        val hasPipeSep = BooleanArray(rawLines.size) { idx ->
+            val t = rawLines[idx].trim()
+            t.isNotEmpty() &&
+                !FigureDocumentParser.isStandaloneFigureToken(t) &&
+                !NOISE_ONLY_LINE_REGEX.matches(t) &&
+                FORMATTED_TABLE_LINE_REGEX.matches(t)
+        }
+        val cleanedLines = rawLines.mapIndexedNotNull { idx, line ->
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) return@mapIndexedNotNull ""
+            if (FigureDocumentParser.isStandaloneFigureToken(trimmed)) return@mapIndexedNotNull trimmed
+            if (NOISE_ONLY_LINE_REGEX.matches(trimmed)) return@mapIndexedNotNull null
 
-                if (FORMATTED_TABLE_LINE_REGEX.matches(trimmed)) {
-                    val rawCells = trimmed.split(" | ")
-                    val cleanedCells = rawCells.map { cell ->
-                        cleanSingleLineSegment(cell, isBengaliMode, isScienceMathPage) ?: ""
-                    }
-                    return@mapNotNull if (cleanedCells.all { it.isBlank() }) null else cleanedCells.joinToString(" | ")
-                }
-
-                cleanSingleLineSegment(trimmed, isBengaliMode, isScienceMathPage)
+            val isTableLine = if (hasPipeSep[idx]) {
+                val sepCount = trimmed.split(" | ").size - 1
+                val adjacentPipe = (idx > 0 && hasPipeSep[idx - 1]) ||
+                    (idx < hasPipeSep.lastIndex && hasPipeSep[idx + 1])
+                sepCount >= 2 || adjacentPipe
+            } else {
+                false
             }
+
+            if (isTableLine) {
+                val rawCells = trimmed.split(" | ")
+                val cleanedCells = rawCells.map { cell ->
+                    cleanSingleLineSegment(cell, isBengaliMode, isScienceMathPage) ?: ""
+                }
+                return@mapIndexedNotNull if (cleanedCells.all { it.isBlank() }) null else cleanedCells.joinToString(" | ")
+            }
+
+            cleanSingleLineSegment(trimmed, isBengaliMode, isScienceMathPage)
+        }
 
         return cleanedLines
             .joinToString("\n")

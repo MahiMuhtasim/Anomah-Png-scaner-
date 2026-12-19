@@ -4,17 +4,50 @@ import android.content.Context
 import android.graphics.Bitmap
 import com.googlecode.tesseract.android.ResultIterator
 import com.googlecode.tesseract.android.TessBaseAPI
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+enum class OcrStage {
+    PREPARING_PAGE,
+    DETECTING_TABLES,
+    RECOGNIZING_TEXT,
+    REFINING_LINES,
+    EXTRACTING_FIGURES,
+    FORMATTING_LAYOUT
+}
+
+data class OcrProgress(
+    val percent: Int,
+    val stage: OcrStage
+)
 
 class OfflineTesseractOcr(private val context: Context) {
     private val initMutex = Mutex()
+    private val activeTessLock = Any()
+    private var activeTess: TessBaseAPI? = null
+    private val cancelRequested = AtomicBoolean(false)
     private val dataRootDir by lazy { File(context.filesDir, "tesseract") }
     private val tessDataDir by lazy { File(dataRootDir, "tessdata") }
+
+    /**
+     * Immediately signals the running Tesseract engine to stop mid-page.
+     * Safe to invoke from the main thread while OCR is executing on Dispatchers.Default.
+     */
+    fun cancelActiveRecognition() {
+        cancelRequested.set(true)
+        synchronized(activeTessLock) {
+            runCatching { activeTess?.stop() }
+        }
+    }
 
     private suspend fun ensureTrainedDataReady() = initMutex.withLock {
         withContext(Dispatchers.IO) {
@@ -47,40 +80,74 @@ class OfflineTesseractOcr(private val context: Context) {
         autoDeskew: Boolean = true,
         unwrapParagraphs: Boolean = true,
         twoColumnMode: Boolean = false,
-        latinRefiner: (suspend (Bitmap) -> List<OcrLineBox>)? = null
+        latinRefiner: (suspend (Bitmap) -> List<OcrLineBox>)? = null,
+        onProgress: (OcrProgress) -> Unit = {}
     ): String {
+        cancelRequested.set(false)
         ensureTrainedDataReady()
         val isBengaliMode = languageCode.contains("ben")
+        val lastReported = AtomicInteger(0)
+
+        fun report(percent: Int, stage: OcrStage) {
+            val clamped = percent.coerceIn(0, 100)
+            val prev = lastReported.get()
+            val next = if (clamped >= prev) clamped else prev
+            lastReported.set(next)
+            onProgress(OcrProgress(next, stage))
+        }
+
+        suspend fun checkNotCancelled() {
+            currentCoroutineContext().ensureActive()
+            if (cancelRequested.get()) {
+                throw CancellationException("OCR cancelled by user")
+            }
+        }
+
         return withContext(Dispatchers.Default) {
+            checkNotCancelled()
+            report(6, OcrStage.PREPARING_PAGE)
             val alignedBitmap = BookLayoutFormatter.prepareGeometryAlignedPageForTesseract(
                 source = bitmap,
                 autoDeskew = autoDeskew
             )
-            val extractedFigures = PageFigureExtractor.extractAndSaveFigures(
-                context = context,
-                alignedBitmap = alignedBitmap,
-                ocrMarginOffsetPx = 24
-            )
+            checkNotCancelled()
+            report(14, OcrStage.DETECTING_TABLES)
             val detectedTables = PageFigureExtractor.detectTableGrids(
                 alignedBitmap = alignedBitmap,
                 ocrMarginOffsetPx = 24
             )
+            checkNotCancelled()
+            report(19, OcrStage.PREPARING_PAGE)
+            // STRICT TEXT-FIRST: never mask figures before OCR runs so zero page text can ever be lost.
             val preparedBitmap = BookLayoutFormatter.prepareThresholdedPageFromAligned(
                 alignedBitmap = alignedBitmap,
                 contrastStrength = contrastStrength,
-                extraMaskFigures = extractedFigures,
+                extraMaskFigures = emptyList(),
                 ocrMarginOffsetPx = 24
             )
-            if (alignedBitmap !== bitmap && !alignedBitmap.isRecycled) {
-                alignedBitmap.recycle()
-            }
+            checkNotCancelled()
+            report(24, OcrStage.RECOGNIZING_TEXT)
 
-            val tess = TessBaseAPI()
+            val tess = TessBaseAPI { progressValues ->
+                if (cancelRequested.get()) {
+                    synchronized(activeTessLock) {
+                        runCatching { activeTess?.stop() }
+                    }
+                } else {
+                    val rawPct = progressValues.percent.coerceIn(0, 100)
+                    val mappedPct = 24 + ((rawPct * 48) / 100)
+                    report(mappedPct, OcrStage.RECOGNIZING_TEXT)
+                }
+            }
+            synchronized(activeTessLock) {
+                activeTess = tess
+            }
             try {
                 val initialized = tess.init(dataRootDir.absolutePath, languageCode)
                 if (!initialized) {
                     error("Offline OCR engine could not load language data ($languageCode).")
                 }
+                checkNotCancelled()
                 tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
                 tess.setVariable("user_defined_dpi", "300")
                 tess.setVariable("preserve_interword_spaces", "1")
@@ -88,25 +155,64 @@ class OfflineTesseractOcr(private val context: Context) {
                 tess.setVariable("textord_tabfind_find_tables", "0")
                 tess.setImage(preparedBitmap)
 
-                val rawFilteredLines = extractConfidenceFilteredLines(
+                // Run monitored native recognition once so ProgressNotifier fires real 0..100% progress.
+                // tess.resultIterator immediately afterward reads the cached recognition result.
+                val monitoredFallbackText = tess.utF8Text ?: ""
+                checkNotCancelled()
+                report(73, OcrStage.REFINING_LINES)
+
+                val rawPassResult = extractConfidenceFilteredLinesWithStats(
                     tess = tess,
                     isBengaliMode = isBengaliMode,
                     twoColumnMode = twoColumnMode,
                     pageWidth = preparedBitmap.width
                 )
+                checkNotCancelled()
+                val rawFilteredLines = reReadLowConfidenceLinesWithOtsu(
+                    tess = tess,
+                    alignedBitmap = alignedBitmap,
+                    ocrMarginOffsetPx = 24,
+                    lines = rawPassResult.first,
+                    lineConfs = rawPassResult.second,
+                    isBengaliMode = isBengaliMode,
+                    isCancelled = { cancelRequested.get() },
+                    onLineProgress = { done, total ->
+                        val stepPct = if (total > 0) 74 + ((done * 6) / total) else 80
+                        report(stepPct, OcrStage.REFINING_LINES)
+                    }
+                )
+                checkNotCancelled()
+
                 val latinRefinementLines = if (latinRefiner != null && rawFilteredLines.isNotEmpty()) {
+                    report(81, OcrStage.REFINING_LINES)
                     runCatching { latinRefiner(preparedBitmap) }.getOrDefault(emptyList())
                 } else {
                     emptyList()
                 }
+                checkNotCancelled()
                 val lineBoxes = if (latinRefinementLines.isNotEmpty()) {
                     mergeDualEngineLatinLines(rawFilteredLines, latinRefinementLines)
                 } else {
                     rawFilteredLines
                 }
 
-                val combinedBoxes = lineBoxes + extractedFigures.map { it.toOcrLineBox() }
-                if (combinedBoxes.isNotEmpty()) {
+                // Extract ONLY genuine non-text figures/diagrams using OCR-discovered text boxes as protection.
+                report(85, OcrStage.EXTRACTING_FIGURES)
+                val extractedFigures = PageFigureExtractor.extractAndSaveFigures(
+                    context = context,
+                    alignedBitmap = alignedBitmap,
+                    ocrMarginOffsetPx = 24,
+                    knownTextBoxes = lineBoxes
+                )
+                checkNotCancelled()
+                val cleanedTextBoxes = PageFigureExtractor.filterStrayTextInsideFigures(
+                    textLines = lineBoxes,
+                    figures = extractedFigures
+                )
+
+                report(94, OcrStage.FORMATTING_LAYOUT)
+                val combinedBoxes = cleanedTextBoxes + extractedFigures.map { it.toOcrLineBox() }
+                val finalOutput = if (combinedBoxes.isNotEmpty()) {
                     BookLayoutFormatter.formatStructuredBookLines(
                         lines = combinedBoxes,
                         unwrapParagraphs = unwrapParagraphs,
@@ -115,28 +221,36 @@ class OfflineTesseractOcr(private val context: Context) {
                         detectedTables = detectedTables
                     )
                 } else {
-                    val fallbackText = tess.utF8Text ?: ""
                     BookLayoutFormatter.postProcessOfflineText(
-                        raw = fallbackText,
+                        raw = monitoredFallbackText,
                         isBengaliMode = isBengaliMode
                     )
                 }
+                checkNotCancelled()
+                report(100, OcrStage.FORMATTING_LAYOUT)
+                finalOutput
             } finally {
+                synchronized(activeTessLock) {
+                    activeTess = null
+                }
                 tess.recycle()
                 if (preparedBitmap !== bitmap && !preparedBitmap.isRecycled) {
                     preparedBitmap.recycle()
+                }
+                if (alignedBitmap !== bitmap && alignedBitmap !== preparedBitmap && !alignedBitmap.isRecycled) {
+                    alignedBitmap.recycle()
                 }
             }
         }
     }
 
-    private fun extractConfidenceFilteredLines(
+    private fun extractConfidenceFilteredLinesWithStats(
         tess: TessBaseAPI,
         isBengaliMode: Boolean,
         twoColumnMode: Boolean,
         pageWidth: Int = 0
-    ): List<OcrLineBox> {
-        val iterator: ResultIterator = tess.resultIterator ?: return emptyList()
+    ): Pair<List<OcrLineBox>, List<Float>> {
+        val iterator: ResultIterator = tess.resultIterator ?: return emptyList<OcrLineBox>() to emptyList()
         return try {
             iterator.begin()
             val rawLines = mutableListOf<RawOcrLine>()
@@ -212,17 +326,100 @@ class OfflineTesseractOcr(private val context: Context) {
             } while (iterator.next(TessBaseAPI.PageIteratorLevel.RIL_WORD))
 
             flushLine(endParagraph = false)
-            filterExtractedLines(
+            val kept = filterExtractedLinesWithConf(
                 rawLines = rawLines,
                 isBengaliMode = isBengaliMode,
                 twoColumnMode = twoColumnMode,
                 pageWidth = pageWidth
             )
+            kept.map { it.first } to kept.map { it.second }
         } catch (_: Exception) {
-            emptyList()
+            emptyList<OcrLineBox>() to emptyList()
         } finally {
             iterator.delete()
         }
+    }
+
+    /**
+     * Re-reads up to 5 low-confidence genuine printed lines using Otsu binarization + gentle unsharp
+     * masking on a padded single-line strip. Swaps text ONLY when the alternate pass achieves higher
+     * confidence and plausible characters for the active script.
+     */
+    private fun reReadLowConfidenceLinesWithOtsu(
+        tess: TessBaseAPI,
+        alignedBitmap: Bitmap,
+        ocrMarginOffsetPx: Int,
+        lines: List<OcrLineBox>,
+        lineConfs: List<Float>,
+        isBengaliMode: Boolean,
+        isCancelled: () -> Boolean = { false },
+        onLineProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): List<OcrLineBox> {
+        if (lines.isEmpty() || lineConfs.size != lines.size || alignedBitmap.isRecycled) return lines
+        val retryCandidates = lines.indices
+            .filter { idx ->
+                val conf = lineConfs[idx]
+                val b = lines[idx]
+                conf in 18f..67f &&
+                    b.width >= 60 &&
+                    b.height >= 14 &&
+                    b.text.trim().length >= 3
+            }
+            .sortedBy { lineConfs[it] }
+            .take(5)
+        if (retryCandidates.isEmpty()) return lines
+
+        val updated = lines.toMutableList()
+        val prevPsm = tess.pageSegMode
+        try {
+            tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
+            for ((step, idx) in retryCandidates.withIndex()) {
+                if (isCancelled()) break
+                val box = lines[idx]
+                val pad = maxOf(8, (box.height * 0.25f).toInt())
+                val srcL = (box.left - ocrMarginOffsetPx - pad).coerceIn(0, alignedBitmap.width - 1)
+                val srcT = (box.top - ocrMarginOffsetPx - pad).coerceIn(0, alignedBitmap.height - 1)
+                val srcR = (box.right - ocrMarginOffsetPx + pad).coerceIn(srcL + 1, alignedBitmap.width)
+                val srcB = (box.bottom - ocrMarginOffsetPx + pad).coerceIn(srcT + 1, alignedBitmap.height)
+                val cropW = srcR - srcL
+                val cropH = srcB - srcT
+                if (cropW < 24 || cropH < 12) continue
+
+                val strip = Bitmap.createBitmap(alignedBitmap, srcL, srcT, cropW, cropH)
+                var otsuStrip: Bitmap? = null
+                try {
+                    otsuStrip = VisualQualityAnalyzer.binarizeOtsuBitmap(strip)
+                    tess.setImage(otsuStrip)
+                    val retryText = tess.utF8Text?.trim().orEmpty().replace('\n', ' ').replace(Regex("\\s+"), " ")
+                    val retryConf = tess.meanConfidence().toFloat()
+                    val origConf = lineConfs[idx]
+                    val validScript = if (isBengaliMode) {
+                        countBengaliChars(retryText) > 0 || countLatinChars(retryText) >= 3
+                    } else {
+                        countLatinChars(retryText) >= 3
+                    }
+                    val saneLength = retryText.length >= (box.text.length * 0.55f).toInt().coerceAtLeast(3) &&
+                        retryText.length <= (box.text.length * 1.45f).toInt().coerceAtLeast(box.text.length + 4)
+
+                    if (retryText.isNotEmpty() && validScript && saneLength && retryConf > origConf + 4f) {
+                        updated[idx] = box.copy(text = retryText)
+                    }
+                } catch (_: Exception) {
+                    // Keep original reading on any unexpected strip OCR issue
+                } finally {
+                    if (otsuStrip != null && otsuStrip !== strip && !otsuStrip.isRecycled) {
+                        otsuStrip.recycle()
+                    }
+                    if (!strip.isRecycled) {
+                        strip.recycle()
+                    }
+                }
+                onLineProgress(step + 1, retryCandidates.size)
+            }
+        } finally {
+            tess.pageSegMode = prevPsm
+        }
+        return updated
     }
 
     internal data class RawOcrWord(
@@ -246,6 +443,16 @@ class OfflineTesseractOcr(private val context: Context) {
 
     companion object {
         private const val MODEL_VERSION_MARKER = ".tessdata_best_v1"
+
+        /**
+         * Maps single-page real progress (0..100) into overall batch progress (0..100).
+         */
+        fun computeBatchPercent(pageIndexZeroBased: Int, totalPages: Int, pagePercent: Int): Int {
+            val safeTotal = totalPages.coerceAtLeast(1)
+            val safeIndex = pageIndexZeroBased.coerceIn(0, safeTotal - 1)
+            val safePage = pagePercent.coerceIn(0, 100)
+            return (((safeIndex * 100) + safePage) / safeTotal).coerceIn(0, 100)
+        }
 
         private val PURE_PUNCT_BURST_REGEX = Regex("^[.,:;\"'`‘’“”~|\\-_=+—–•·*\\\\/<>©®¢™°]{2,}$")
         private val SINGLE_STRAY_PUNCT_REGEX = Regex("^[.,:;\"'`‘’“”~|•·*\\\\/]$")
@@ -335,7 +542,19 @@ class OfflineTesseractOcr(private val context: Context) {
             isBengaliMode: Boolean,
             twoColumnMode: Boolean,
             pageWidth: Int = 0
-        ): List<OcrLineBox> {
+        ): List<OcrLineBox> = filterExtractedLinesWithConf(
+            rawLines = rawLines,
+            isBengaliMode = isBengaliMode,
+            twoColumnMode = twoColumnMode,
+            pageWidth = pageWidth
+        ).map { it.first }
+
+        internal fun filterExtractedLinesWithConf(
+            rawLines: List<RawOcrLine>,
+            isBengaliMode: Boolean,
+            twoColumnMode: Boolean,
+            pageWidth: Int = 0
+        ): List<Pair<OcrLineBox, Float>> {
             if (rawLines.isEmpty()) return emptyList()
 
             val candidates = mutableListOf<CandidateLine>()
@@ -558,7 +777,7 @@ class OfflineTesseractOcr(private val context: Context) {
                         return@mapNotNull null
                     }
                 }
-                c.lineBox
+                c.lineBox to c.lineConf
             }
         }
 

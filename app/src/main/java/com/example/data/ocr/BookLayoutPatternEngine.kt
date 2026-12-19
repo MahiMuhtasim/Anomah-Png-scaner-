@@ -21,7 +21,26 @@ enum class DetectedPageLayout {
     TABLE_OF_CONTENTS,
     QUOTE_CITATION,
     TABLE_CHART,
-    CALLOUT_BOX
+    CALLOUT_BOX,
+    RECIPE_PROCEDURE,
+    SYLLABUS_CURRICULUM,
+    MATH_STEP_SOLUTION,
+    GRAMMAR_RULE_EXAMPLE,
+    NEWS_EDITORIAL_REPORT,
+    TIMETABLE_BILL_RECEIPT,
+    ESSAY_ARTICLE,
+    SONG_LYRIC_RHYME,
+    RELIGIOUS_VERSE_HADITH,
+    EMAIL_FORMAL,
+    CV_BIODATA_FORM,
+    FORM_BLANK_FIELDS,
+    TIMELINE_EVENTS,
+    BIBLIOGRAPHY_INDEX,
+    LEGAL_CONTRACT_CLAUSE,
+    CREATIVE_QUESTION_CQ,
+    FLOWCHART_MINDMAP,
+    BILINGUAL_DICTIONARY,
+    CHECKLIST_SLIDE
 }
 
 /**
@@ -177,6 +196,45 @@ object BookLayoutPatternEngine {
 
     private val FLOW_ARROW_LINE_REGEX = Regex("^.*(?:→|⇒|↓).*$")
 
+    // =========================================================================
+    // Group 6 (Phase 2 — Rules 86-125): Recipes, Syllabus, Math Steps, Grammar,
+    // News Reports, Timetables/Bills & Auto-Caption Detection
+    // =========================================================================
+    private val RECIPE_HEADER_REGEX = Regex(
+        "^(?:উপকরণ|প্রণালি|প্রণালী|প্রস্তুত\\s*প্রণালি|প্রস্তুত\\s*প্রণালী|তৈরির\\s*নিয়ম|তৈরির\\s*নিয়ম|কার্যপদ্ধতি|পদ্ধতি|পরিবেশন|Ingredients|Method|Procedure|Instructions|Directions|Steps|Preparation|Apparatus|Safety)\\s*[:ঃ\\-–.]?.*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val SYLLABUS_HEADER_REGEX = Regex(
+        "^(?:সিলেবাস|পাঠ্যক্রম|নম্বর\\s*বণ্টন|মান\\s*বণ্টন|অধ্যায়\\s*ভিত্তিক|অধ্যায়\\s*ভিত্তিক|বিষয়ভিত্তিক\\s*মান|বিষয়ভিত্তিক\\s*মান|Syllabus|Curriculum|Marking\\s+Scheme|Course\\s+Outline|Weightage|Credits|Semester)\\s*[:ঃ\\-–.]?.*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val MATH_STEP_LINE_REGEX = Regex(
+        "^(?:বা|অতএব|সুতরাং|∴|∵|L\\.?H\\.?S\\.?|R\\.?H\\.?S\\.?|প্রমাণিত|মান\\s*নির্ণয়|মান\\s*নির্ণয়|আমরা\\s*জানি|এখন|তাহলে|Hence\\s+proved|Proved|Therefore|We\\s+know|Now)\\s*(?:[,:=।\\-–]|\\s|$).*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val GRAMMAR_LABEL_REGEX = Regex(
+        "^(?:গঠন|গঠন\\s*প্রণালি|গঠন\\s*প্রণালী|ব্যতিক্রম|সন্ধি|সমাস|কারক|বিভক্তি|বাগধারা|সমার্থক|বিপরীতার্থক|এক\\s*কথায়\\s*প্রকাশ|এক\\s*কথায়\\s*প্রকাশ|Structure|Rule|Exception|Active|Passive|Direct|Indirect|Affirmative|Negative|Interrogative|Exclamatory|Comparative|Superlative|Positive|Synonym|Antonym|Tense|Voice|Narration)\\s*[0-9\u09E6-\u09EF]*\\s*[:ঃ\\-–]+\\s*\\S+.*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val NEWS_DATELINE_BYLINE_REGEX = Regex(
+        "^(?:নিজস্ব\\s*প্রতিবেদক|বিশেষ\\s*প্রতিনিধি|স্টাফ\\s*রিপোর্টার|প্রেস\\s*বিজ্ঞপ্তি|বার্তা\\s*পরিবেশক|অনলাইন\\s*ডেস্ক|Staff\\s+Correspondent|Special\\s+Correspondent|Press\\s+Release|Reported\\s+by|(?:ঢাকা|চট্টগ্রাম|রাজশাহী|খুলনা|সিলেট|বরিশাল|রংপুর|ময়মনসিংহ|ময়মনসিংহ|Dhaka|Chattogram|Rajshahi|Khulna|Sylhet),\\s*(?:[0-9\u09E6-\u09EF]+|\\S+)).*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val BILL_RECEIPT_HEADER_REGEX = Regex(
+        "^(?:ক্যাশ\\s*মেমো|বিল\\s*নং|রসিদ|ভাউচার|ইনভয়েস|ইনভয়েস|চালান|ক্রেতা|বিক্রেতা|মোট\\s*টাকা|সর্বমোট|পরিশোধিত|বাকি|নগদ|Cash\\s+Memo|Invoice|Receipt|Voucher|Bill\\s+No|Customer|Subtotal|Grand\\s+Total|Total\\s+Amount|Paid|Due|VAT|Tax|Discount)\\s*[:ঃ\\-–#]?.*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val TIMETABLE_DAY_REGEX = Regex(
+        "^(?:রবিবার|সোমবার|মঙ্গলবার|বুধবার|বৃহস্পতিবার|শুক্রবার|শনিবার|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|পিরিয়ড|পিরিয়ড|Period)\\s*(?:[:ঃ\\-–|]|\\s+[0-9\u09E6-\u09EF]).*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val FIGURE_CAPTION_REGEX = Regex(
+        "^(?:চিত্র|নকশা|ছবি|সারণি|মানচিত্র|লেখচিত্র|Fig\\.?|Figure|Diagram|Graph|Chart|Map|Plate)\\s*[0-9\u09E6-\u09EF]+(?:[.\\-][0-9\u09E6-\u09EF]+)?\\s*(?:[:ঃ—–\\-]\\s*.+)?$|^(?:চিত্র|নকশা|ছবি|সারণি|মানচিত্র|লেখচিত্র|Fig\\.?|Figure|Diagram|Graph|Chart|Map|Plate)\\s*[:ঃ—–\\-]\\s*.+$",
+        RegexOption.IGNORE_CASE
+    )
+    private val MIXED_EN_HYPHEN_END_REGEX = Regex(".*[A-Za-z]-$")
+    private val MIXED_EN_LOWER_START_REGEX = Regex("^[a-z].*$")
+
     private data class RowGroup(
         val box: OcrLineBox,
         val cells: List<OcrLineBox>,
@@ -195,6 +253,12 @@ object BookLayoutPatternEngine {
         if (FigureDocumentParser.isStandaloneFigureToken(t)) return true
         return CHAPTER_HEADING_REGEX.matches(t) ||
             NOTICE_BANNER_REGEX.matches(t) ||
+            RECIPE_HEADER_REGEX.matches(t) ||
+            SYLLABUS_HEADER_REGEX.matches(t) ||
+            BILL_RECEIPT_HEADER_REGEX.matches(t) ||
+            TIMETABLE_DAY_REGEX.matches(t) ||
+            GRAMMAR_LABEL_REGEX.matches(t) ||
+            NEWS_DATELINE_BYLINE_REGEX.matches(t) ||
             QA_PREFIX_REGEX.matches(t) ||
             SUB_QUESTION_MCQ_REGEX.matches(t) ||
             SCIENCE_BLOCK_PREFIX_REGEX.matches(t) ||
@@ -205,6 +269,7 @@ object BookLayoutPatternEngine {
             FOOTNOTE_LINE_REGEX.matches(t) ||
             PURE_PAGE_NUMBER_REGEX.matches(t) ||
             BOARD_EXAM_TAG_REGEX.matches(t) ||
+            ExtendedDocumentPatterns.startsExtendedStructuralBlock(t) ||
             (NUMBERED_LIST_MARKER_REGEX.matches(t) && !YEAR_NUMBER_LINE_START_REGEX.matches(t)) ||
             ROMAN_LIST_MARKER_REGEX.matches(t) ||
             SYMBOL_BULLET_MARKER_REGEX.matches(t) ||
@@ -366,7 +431,137 @@ object BookLayoutPatternEngine {
         }
 
         // Check 3: Aligned multi-column Comparison Tables / Data Grids (2, 3, 4+ columns)
-        return markAlignedTableRows(initialRows, medianH, detectedTables)
+        val aligned = markAlignedTableRows(initialRows, medianH, detectedTables)
+        // Check 4: Auto-attach nearby printed captions ("চিত্র ১: ...", "Fig. 2: ...") to figure tokens
+        val captioned = attachCaptionsToAdjacentFigures(aligned, medianH)
+        // Check 5: Keep inline above/below figures in exact vertical spot; place side-by-side figures
+        // neatly right after their adjacent paragraph instead of slicing mid-sentence.
+        return repositionSideBySideFigures(captioned, medianH)
+    }
+
+    /**
+     * Automatically embeds an immediately adjacent figure caption ("চিত্র ১: ...", "Fig. 2: ...")
+     * into its matching `[[FIG:...]]` token and drops the duplicate standalone caption line so
+     * Reader cards, PDF exports, and TXT outputs display each caption cleanly once.
+     */
+    private fun attachCaptionsToAdjacentFigures(
+        rows: List<RowGroup>,
+        medianH: Float
+    ): List<RowGroup> {
+        if (rows.size < 2 || rows.none { FigureDocumentParser.isStandaloneFigureToken(it.box.text) }) {
+            return rows
+        }
+        val claimedCaptionIndices = HashSet<Int>()
+        val updatedRows = rows.toMutableList()
+
+        for (i in updatedRows.indices) {
+            val rg = updatedRows[i]
+            val fig = FigureDocumentParser.parseFigureToken(rg.box.text) ?: continue
+            if (fig.caption.isNotBlank()) continue
+
+            val fb = rg.box
+            var bestCapIdx = -1
+            var bestScore = Int.MAX_VALUE
+
+            for (j in updatedRows.indices) {
+                if (j == i || j in claimedCaptionIndices) continue
+                val cand = updatedRows[j]
+                if (cand.isTableRow) continue
+                val ct = cand.box.text.trim()
+                if (FigureDocumentParser.isStandaloneFigureToken(ct)) continue
+                if (ct.length !in 3..120 || ct.count { it == '।' } > 1) continue
+                if (!FIGURE_CAPTION_REGEX.matches(ct)) continue
+
+                val cb = cand.box
+                val hOverlap = (minOf(fb.right, cb.right) - maxOf(fb.left, cb.left)).coerceAtLeast(0)
+                val centerDist = abs(fb.centerX - cb.centerX)
+                val hAligned = hOverlap > 0 || centerDist < maxOf(fb.width, cb.width) * 0.85f
+                if (!hAligned) continue
+
+                val belowGap = cb.top - fb.bottom
+                val aboveGap = fb.top - cb.bottom
+                val score = when {
+                    belowGap in (-medianH.roundToInt())..(medianH * 3.8f).roundToInt() -> belowGap.coerceAtLeast(0)
+                    aboveGap in (-medianH.roundToInt())..(medianH * 2.5f).roundToInt() -> aboveGap.coerceAtLeast(0) + 120
+                    else -> continue
+                }
+                if (score < bestScore) {
+                    bestScore = score
+                    bestCapIdx = j
+                }
+            }
+
+            if (bestCapIdx >= 0) {
+                val capText = updatedRows[bestCapIdx].box.text.trim()
+                updatedRows[i] = rg.copy(
+                    box = fb.copy(text = fig.copy(caption = capText).toMarkerToken())
+                )
+                claimedCaptionIndices.add(bestCapIdx)
+            }
+        }
+
+        if (claimedCaptionIndices.isEmpty()) return updatedRows
+        return updatedRows.filterIndexed { idx, _ -> idx !in claimedCaptionIndices }
+    }
+
+    private fun repositionSideBySideFigures(
+        rows: List<RowGroup>,
+        medianH: Float
+    ): List<RowGroup> {
+        if (rows.size < 2 || rows.none { FigureDocumentParser.isStandaloneFigureToken(it.box.text) }) {
+            return rows
+        }
+        val textRows = mutableListOf<RowGroup>()
+        val figRows = mutableListOf<RowGroup>()
+        for (rg in rows) {
+            if (FigureDocumentParser.isStandaloneFigureToken(rg.box.text)) {
+                figRows.add(rg)
+            } else {
+                textRows.add(rg)
+            }
+        }
+        if (textRows.isEmpty()) return rows
+
+        val out = textRows.toMutableList()
+        val sortedFigs = figRows.sortedWith(compareBy<RowGroup>({ it.box.top }, { it.box.left }))
+
+        for (fig in sortedFigs) {
+            val fb = fig.box
+            // Collect non-figure text rows that sit horizontally beside this figure in the same vertical band
+            val sideIndices = out.indices.filter { idx ->
+                val tb = out[idx].box
+                if (FigureDocumentParser.isStandaloneFigureToken(tb.text)) return@filter false
+                val vOverlap = (minOf(fb.bottom, tb.bottom) - maxOf(fb.top, tb.top)).coerceAtLeast(0)
+                val hOverlap = (minOf(fb.right, tb.right) - maxOf(fb.left, tb.left)).coerceAtLeast(0)
+                vOverlap > minOf(fb.height, tb.height) * 0.25f &&
+                    hOverlap < tb.width * 0.25f
+            }
+
+            if (sideIndices.isNotEmpty()) {
+                // Place cleanly right after the contiguous paragraph block sitting beside the figure
+                var anchorIdx = sideIndices.last()
+                while (anchorIdx < out.lastIndex) {
+                    val curBox = out[anchorIdx].box
+                    val nextBox = out[anchorIdx + 1].box
+                    if (FigureDocumentParser.isStandaloneFigureToken(nextBox.text)) break
+                    val curText = curBox.text.trim()
+                    val endsPara = SENTENCE_STOP_END_REGEX.matches(curText) || curBox.paraBreakAfter
+                    val bigGap = (nextBox.top - curBox.bottom) > medianH * 0.9f
+                    if (endsPara || bigGap || startsDistinctStructuralBlock(nextBox.text)) break
+                    anchorIdx++
+                }
+                out.add(anchorIdx + 1, fig)
+            } else {
+                // Standard inline figure (above/below text): keep its exact vertical reading position
+                val insertAt = out.indexOfFirst { tb -> tb.box.centerY > fb.centerY }
+                if (insertAt >= 0) {
+                    out.add(insertAt, fig)
+                } else {
+                    out.add(fig)
+                }
+            }
+        }
+        return out
     }
 
     private fun markAlignedTableRows(
@@ -607,6 +802,13 @@ object BookLayoutPatternEngine {
         var qaHits = 0
         var mcqHits = 0
         var scienceHits = 0
+        var recipeHits = 0
+        var syllabusHits = 0
+        var mathStepHits = 0
+        var grammarHits = 0
+        var newsHits = 0
+        var billHits = 0
+        var timetableHits = 0
         var speakerHits = 0
         var listHits = 0
         var glossaryHits = 0
@@ -627,6 +829,13 @@ object BookLayoutPatternEngine {
             if (FigureDocumentParser.isStandaloneFigureToken(t)) continue
             if (rg.isTableRow) tableHits++
             if (CALLOUT_BOX_HEADER_REGEX.matches(t)) calloutHits++
+            if (RECIPE_HEADER_REGEX.matches(t)) recipeHits++
+            if (SYLLABUS_HEADER_REGEX.matches(t)) syllabusHits++
+            if (MATH_STEP_LINE_REGEX.matches(t) || EQUATION_STANDALONE_REGEX.matches(t)) mathStepHits++
+            if (GRAMMAR_LABEL_REGEX.matches(t)) grammarHits++
+            if (NEWS_DATELINE_BYLINE_REGEX.matches(t)) newsHits++
+            if (BILL_RECEIPT_HEADER_REGEX.matches(t)) billHits++
+            if (TIMETABLE_DAY_REGEX.matches(t)) timetableHits++
             if ((row.left - bodyLeft) > medianH * 0.9f &&
                 (bodyRight - row.right) > medianH * 0.9f &&
                 row.width < bodySpan * 0.78f &&
@@ -640,7 +849,10 @@ object BookLayoutPatternEngine {
             if (SPEAKER_COLON_REGEX.matches(t) &&
                 !QA_PREFIX_REGEX.matches(t) &&
                 !SCIENCE_BLOCK_PREFIX_REGEX.matches(t) &&
+                !GRAMMAR_LABEL_REGEX.matches(t) &&
                 !KEY_VALUE_FORM_REGEX.matches(t) &&
+                !BILL_RECEIPT_HEADER_REGEX.matches(t) &&
+                !TIMETABLE_DAY_REGEX.matches(t) &&
                 !LETTER_HEADER_REGEX.matches(t) &&
                 !NOTE_CALLOUT_REGEX.matches(t) &&
                 !CALLOUT_BOX_HEADER_REGEX.matches(t)
@@ -655,7 +867,11 @@ object BookLayoutPatternEngine {
                 listHits++
             }
             if (GLOSSARY_PAIR_REGEX.matches(t) ||
-                (GLOSSARY_COLON_PAIR_REGEX.matches(t) && !QA_PREFIX_REGEX.matches(t) && !LETTER_HEADER_REGEX.matches(t))
+                (GLOSSARY_COLON_PAIR_REGEX.matches(t) &&
+                    !QA_PREFIX_REGEX.matches(t) &&
+                    !GRAMMAR_LABEL_REGEX.matches(t) &&
+                    !BILL_RECEIPT_HEADER_REGEX.matches(t) &&
+                    !LETTER_HEADER_REGEX.matches(t))
             ) {
                 glossaryHits++
             }
@@ -689,20 +905,46 @@ object BookLayoutPatternEngine {
         val poemRatio = shortNonStopPoemLines / total
         val stopFreeRatio = 1f - (linesWithSentenceStop / total)
 
+        val extendedLayout = ExtendedDocumentPatterns.detectExtendedLayout(
+            texts = groups.map { it.box.text },
+            longFilledLines = longFilledLines,
+            shortNonStopPoemLines = shortNonStopPoemLines,
+            linesWithSentenceStop = linesWithSentenceStop
+        )
+
         return when {
             tableHits >= 3 && (tableHits / total) >= 0.45f -> DetectedPageLayout.TABLE_CHART
             tocHits >= 3 && tocRatio >= 0.45f -> DetectedPageLayout.TABLE_OF_CONTENTS
+            extendedLayout == DetectedPageLayout.EMAIL_FORMAL -> DetectedPageLayout.EMAIL_FORMAL
+            extendedLayout == DetectedPageLayout.FORM_BLANK_FIELDS -> DetectedPageLayout.FORM_BLANK_FIELDS
+            extendedLayout == DetectedPageLayout.CV_BIODATA_FORM -> DetectedPageLayout.CV_BIODATA_FORM
+            extendedLayout == DetectedPageLayout.CREATIVE_QUESTION_CQ -> DetectedPageLayout.CREATIVE_QUESTION_CQ
+            extendedLayout == DetectedPageLayout.LEGAL_CONTRACT_CLAUSE -> DetectedPageLayout.LEGAL_CONTRACT_CLAUSE
+            extendedLayout == DetectedPageLayout.BILINGUAL_DICTIONARY -> DetectedPageLayout.BILINGUAL_DICTIONARY
+            extendedLayout == DetectedPageLayout.RELIGIOUS_VERSE_HADITH -> DetectedPageLayout.RELIGIOUS_VERSE_HADITH
+            extendedLayout == DetectedPageLayout.TIMELINE_EVENTS -> DetectedPageLayout.TIMELINE_EVENTS
+            extendedLayout == DetectedPageLayout.BIBLIOGRAPHY_INDEX -> DetectedPageLayout.BIBLIOGRAPHY_INDEX
+            extendedLayout == DetectedPageLayout.CHECKLIST_SLIDE -> DetectedPageLayout.CHECKLIST_SLIDE
+            extendedLayout == DetectedPageLayout.FLOWCHART_MINDMAP -> DetectedPageLayout.FLOWCHART_MINDMAP
+            extendedLayout == DetectedPageLayout.SONG_LYRIC_RHYME -> DetectedPageLayout.SONG_LYRIC_RHYME
             letterHeaderHits >= 2 ||
                 (letterHeaderHits >= 1 && letterClosingHits >= 1) ||
                 (noticeHits >= 1 && (letterHeaderHits >= 1 || letterClosingHits >= 1)) -> DetectedPageLayout.LETTER_NOTICE
+            billHits >= 2 || timetableHits >= 3 -> DetectedPageLayout.TIMETABLE_BILL_RECEIPT
             mcqHits >= 3 || (qaHits >= 1 && mcqHits >= 2) -> DetectedPageLayout.EXAM_MCQ
+            mathStepHits >= 2 && (mathStepHits / total) >= 0.28f -> DetectedPageLayout.MATH_STEP_SOLUTION
             qaHits >= 2 && qaRatio >= 0.20f -> DetectedPageLayout.QA_STUDY_NOTES
+            recipeHits >= 2 -> DetectedPageLayout.RECIPE_PROCEDURE
+            syllabusHits >= 2 -> DetectedPageLayout.SYLLABUS_CURRICULUM
+            grammarHits >= 2 -> DetectedPageLayout.GRAMMAR_RULE_EXAMPLE
             scienceHits >= 2 -> DetectedPageLayout.SCIENCE_DEFINITION_FORMULA
+            newsHits >= 1 && groups.size >= 4 && longFilledLines >= 1 -> DetectedPageLayout.NEWS_EDITORIAL_REPORT
             calloutHits >= 1 && (insetBoxHits >= 2 || groups.size <= 8) -> DetectedPageLayout.CALLOUT_BOX
             glossaryHits >= 3 && glossaryRatio >= 0.45f && longFilledLines <= 1 -> DetectedPageLayout.GLOSSARY_VOCAB
             speakerHits >= 3 && speakerRatio >= 0.30f -> DetectedPageLayout.DIALOGUE_SCRIPT
             (listHits + mcqHits) >= 3 && listRatio >= 0.35f -> DetectedPageLayout.STRUCTURED_LIST
             quoteLines >= 2 && quoteAttributionHits >= 1 && groups.size <= 12 -> DetectedPageLayout.QUOTE_CITATION
+            extendedLayout == DetectedPageLayout.ESSAY_ARTICLE -> DetectedPageLayout.ESSAY_ARTICLE
             groups.size >= 5 && listHits <= 1 && mcqHits <= 1 && (
                 (longFilledLines <= 1 && poemRatio >= 0.52f) ||
                     (stopFreeRatio >= 0.80f && shortTerminalStopLines == 0)
@@ -722,11 +964,16 @@ object BookLayoutPatternEngine {
         isBengaliMode: Boolean,
         detectedTables: List<PageImagePreprocessor.TableGridRect> = emptyList()
     ): String {
-        val repairedLines = repairSequentialEnglishListMarkers(lines)
+        val dropCapFixed = ExtendedDocumentPatterns.rejoinDropCapFirstLetter(lines, medianH)
+        val (withoutMarginNotes, marginSideNotes) = ExtendedDocumentPatterns.partitionMarginSideNotes(dropCapFixed, medianH)
+        val (mainBodyLines, footnoteLines) = ExtendedDocumentPatterns.partitionFootnotes(withoutMarginNotes, medianH)
+        val repairedLines = repairSequentialEnglishListMarkers(mainBodyLines)
         val groups = buildRowGroups(repairedLines, medianH, isBengaliMode, detectedTables)
-        if (groups.isEmpty()) return ""
-        if (groups.size == 1) {
-            return cleanSingleRowText(groups[0].box.text, DetectedPageLayout.PROSE_STORY, hasAuthenticBullets = false, isTableRow = groups[0].isTableRow)
+        if (groups.isEmpty() && footnoteLines.isEmpty() && marginSideNotes.isEmpty()) return ""
+        if (groups.size == 1 && footnoteLines.isEmpty() && marginSideNotes.isEmpty()) {
+            return ExtendedDocumentPatterns.balanceQuotesAndBrackets(
+                cleanSingleRowText(groups[0].box.text, DetectedPageLayout.PROSE_STORY, hasAuthenticBullets = false, isTableRow = groups[0].isTableRow)
+            )
         }
 
         val sortedLefts = groups.map { it.box.left }.sorted()
@@ -864,6 +1111,14 @@ object BookLayoutPatternEngine {
                     (hasAuthenticBullets && SYMBOL_BULLET_MARKER_REGEX.matches(prevText)))
             val currIsFlowArrow = FLOW_ARROW_LINE_REGEX.matches(currText)
             val prevIsFlowArrow = FLOW_ARROW_LINE_REGEX.matches(prevText)
+            val currIsMathStep = MATH_STEP_LINE_REGEX.matches(currText)
+            val prevIsMathStep = MATH_STEP_LINE_REGEX.matches(prevText)
+            val currStartsGrammarLabel = GRAMMAR_LABEL_REGEX.matches(currText)
+            val currStartsRecipeHeader = RECIPE_HEADER_REGEX.matches(currText)
+            val currStartsSyllabusHeader = SYLLABUS_HEADER_REGEX.matches(currText)
+            val currStartsBillOrDay = BILL_RECEIPT_HEADER_REGEX.matches(currText) || TIMETABLE_DAY_REGEX.matches(currText)
+            val currIsNewsByline = NEWS_DATELINE_BYLINE_REGEX.matches(currText)
+            val prevIsNewsByline = NEWS_DATELINE_BYLINE_REGEX.matches(prevText)
 
             val endsWithStop = SENTENCE_STOP_END_REGEX.matches(prevText) && !NON_TERMINAL_ABBREV_END_REGEX.matches(prevText)
             val endsWithContinuation = CONTINUATION_END_REGEX.matches(prevText) || NON_TERMINAL_ABBREV_END_REGEX.matches(prevText)
@@ -889,10 +1144,13 @@ object BookLayoutPatternEngine {
                 bothTableRows -> vGap > medianH * 1.8f
                 tableBoundary || calloutBoundary -> true
                 hasExtraVerticalSpace -> true
+                ExtendedDocumentPatterns.isExtendedParagraphBreak(prevText, currText, detectedLayout) -> true
                 prevIsHeadingOrMeta || currIsHeadingOrMeta -> true
                 prevIsCentered || currIsCentered -> true
                 currStartsQA -> true
                 currStartsScienceBlock -> true
+                currStartsRecipeHeader || currStartsSyllabusHeader -> true
+                prevIsNewsByline || currIsNewsByline -> true
                 currStartsFootnote -> true
                 prevIsEquation || currIsEquation -> true
                 !prevStartsListItem && currStartsListItem && endsWithStop -> true
@@ -902,17 +1160,40 @@ object BookLayoutPatternEngine {
                 detectedLayout == DetectedPageLayout.QUOTE_CITATION && currIsQuoteAttribution -> true
                 detectedLayout == DetectedPageLayout.PROSE_STORY && currIsIndented -> true
                 detectedLayout == DetectedPageLayout.PROSE_STORY && currIsQuotedDialogueReply && currIsIndented -> true
-                currIsIndented && detectedLayout != DetectedPageLayout.POEM_VERSE && !currStartsListItem && !currStartsMcqOrSubQ -> true
+                currIsIndented &&
+                    detectedLayout != DetectedPageLayout.POEM_VERSE &&
+                    detectedLayout != DetectedPageLayout.SONG_LYRIC_RHYME &&
+                    !currStartsListItem &&
+                    !currStartsMcqOrSubQ -> true
                 prevIsShortStandalone &&
                     detectedLayout != DetectedPageLayout.POEM_VERSE &&
+                    detectedLayout != DetectedPageLayout.SONG_LYRIC_RHYME &&
                     detectedLayout != DetectedPageLayout.LETTER_NOTICE &&
+                    detectedLayout != DetectedPageLayout.EMAIL_FORMAL &&
                     detectedLayout != DetectedPageLayout.GLOSSARY_VOCAB &&
+                    detectedLayout != DetectedPageLayout.BILINGUAL_DICTIONARY &&
                     detectedLayout != DetectedPageLayout.TABLE_OF_CONTENTS &&
-                    detectedLayout != DetectedPageLayout.TABLE_CHART -> true
+                    detectedLayout != DetectedPageLayout.TABLE_CHART &&
+                    detectedLayout != DetectedPageLayout.MATH_STEP_SOLUTION &&
+                    detectedLayout != DetectedPageLayout.TIMETABLE_BILL_RECEIPT &&
+                    detectedLayout != DetectedPageLayout.RECIPE_PROCEDURE &&
+                    detectedLayout != DetectedPageLayout.GRAMMAR_RULE_EXAMPLE &&
+                    detectedLayout != DetectedPageLayout.FORM_BLANK_FIELDS &&
+                    detectedLayout != DetectedPageLayout.CV_BIODATA_FORM &&
+                    detectedLayout != DetectedPageLayout.TIMELINE_EVENTS &&
+                    detectedLayout != DetectedPageLayout.CHECKLIST_SLIDE &&
+                    detectedLayout != DetectedPageLayout.FLOWCHART_MINDMAP -> true
                 prevEndedShort && endsWithStop && !endsWithContinuation &&
                     detectedLayout != DetectedPageLayout.EXAM_MCQ &&
                     detectedLayout != DetectedPageLayout.STRUCTURED_LIST &&
-                    detectedLayout != DetectedPageLayout.TABLE_CHART -> true
+                    detectedLayout != DetectedPageLayout.TABLE_CHART &&
+                    detectedLayout != DetectedPageLayout.MATH_STEP_SOLUTION &&
+                    detectedLayout != DetectedPageLayout.TIMETABLE_BILL_RECEIPT &&
+                    detectedLayout != DetectedPageLayout.RECIPE_PROCEDURE &&
+                    detectedLayout != DetectedPageLayout.GRAMMAR_RULE_EXAMPLE &&
+                    detectedLayout != DetectedPageLayout.CHECKLIST_SLIDE &&
+                    detectedLayout != DetectedPageLayout.FORM_BLANK_FIELDS &&
+                    detectedLayout != DetectedPageLayout.CV_BIODATA_FORM -> true
                 prev.paraBreakAfter && endsWithStop && prevEndedShort -> true
                 else -> false
             }
@@ -921,10 +1202,18 @@ object BookLayoutPatternEngine {
                 bothTableRows -> true
                 !unwrapParagraphs -> true
                 prevIsFlowArrow || currIsFlowArrow -> true
+                prevIsMathStep || currIsMathStep -> true
+                currStartsGrammarLabel || currStartsBillOrDay -> true
+                ExtendedDocumentPatterns.isExtendedKeepSingleLine(prevText, currText, detectedLayout) -> true
                 detectedLayout == DetectedPageLayout.POEM_VERSE -> true
                 detectedLayout == DetectedPageLayout.TABLE_OF_CONTENTS -> true
                 detectedLayout == DetectedPageLayout.TABLE_CHART -> true
                 detectedLayout == DetectedPageLayout.GLOSSARY_VOCAB -> true
+                detectedLayout == DetectedPageLayout.MATH_STEP_SOLUTION -> true
+                detectedLayout == DetectedPageLayout.TIMETABLE_BILL_RECEIPT -> true
+                detectedLayout == DetectedPageLayout.SYLLABUS_CURRICULUM -> true
+                detectedLayout == DetectedPageLayout.GRAMMAR_RULE_EXAMPLE -> true
+                detectedLayout == DetectedPageLayout.RECIPE_PROCEDURE -> true
                 detectedLayout == DetectedPageLayout.LETTER_NOTICE &&
                     (!insideLetterBody || LETTER_CLOSING_REGEX.matches(prevText)) -> true
                 currStartsMcqOrSubQ -> true
@@ -945,12 +1234,12 @@ object BookLayoutPatternEngine {
                 out.append('\n')
                 out.append(currText)
             } else {
-                // Smart Unwrap: join mid-paragraph wrapped lines naturally (and rejoin English line-end hyphens)
-                if (!isBengaliMode &&
-                    prevText.length >= 2 &&
-                    prevText.endsWith("-") &&
-                    prevText[prevText.length - 2].isLetter()
-                ) {
+                // Smart Unwrap: join mid-paragraph wrapped lines naturally and rejoin split English hyphens
+                // (even inside Bengali+English mixed textbooks) while preserving Bengali compound hyphens.
+                val shouldRejoinEnglishHyphen =
+                    MIXED_EN_HYPHEN_END_REGEX.matches(prevText) &&
+                        MIXED_EN_LOWER_START_REGEX.matches(currText)
+                if (shouldRejoinEnglishHyphen) {
                     out.deleteCharAt(out.length - 1)
                     out.append(currText)
                 } else {
@@ -960,7 +1249,16 @@ object BookLayoutPatternEngine {
             }
         }
 
-        return out.toString()
+        if (marginSideNotes.isNotEmpty()) {
+            if (out.isNotEmpty()) out.append("\n\n")
+            out.append(marginSideNotes.joinToString("\n") { it.text.trim() })
+        }
+        if (footnoteLines.isNotEmpty()) {
+            if (out.isNotEmpty()) out.append("\n\n")
+            out.append(footnoteLines.joinToString("\n") { it.text.trim() })
+        }
+
+        return ExtendedDocumentPatterns.balanceQuotesAndBrackets(out.toString())
     }
 
     private fun cleanSingleRowText(
@@ -1000,7 +1298,7 @@ object BookLayoutPatternEngine {
      */
     private fun repairSequentialEnglishListMarkers(lines: List<OcrLineBox>): List<OcrLineBox> {
         val cleanParenRegex = Regex("^\\(([a-j])\\)\\s+[A-Za-z\"'].*$")
-        val garbledParenRegex = Regex("^[\\[(]?([a-j0-9\u09E6-\u09EFoO])[)\\]]\\s+([A-Za-z\"'].*)$")
+        val garbledParenRegex = Regex("^[\\[(]?([a-j0-9\u09E6-\u09EFoOlI])[)\\]]\\s+([A-Za-z\"'].*)$")
         val anchorCount = lines.count { cleanParenRegex.matches(it.text.trim()) }
         if (anchorCount < 3) return lines
 
@@ -1015,11 +1313,15 @@ object BookLayoutPatternEngine {
             val rawCode = m.groupValues[1]
             val body = m.groupValues[2]
             val hasOpenParen = trimmed.startsWith("(")
+            val prevTrimmed = lines.getOrNull(idx - 1)?.text?.trim().orEmpty()
+            val nextTrimmed = lines.getOrNull(idx + 1)?.text?.trim().orEmpty()
             val candidateLetter = when {
                 rawCode == "0" && !hasOpenParen -> "j"
-                rawCode == "0" && idx >= 2 && lines[idx - 1].text.trim().startsWith("(b)") -> "c"
-                rawCode == "8" && idx >= 2 && lines[idx - 1].text.trim().startsWith("(f)") -> "g"
-                rawCode == "8" && lines.getOrNull(idx + 1)?.text?.trim()?.startsWith("(h)") == true -> "g"
+                rawCode == "0" && idx >= 2 && prevTrimmed.startsWith("(b)") -> "c"
+                rawCode == "8" && idx >= 2 && prevTrimmed.startsWith("(f)") -> "g"
+                rawCode == "8" && nextTrimmed.startsWith("(h)") -> "g"
+                rawCode in setOf("1", "l", "I") &&
+                    (prevTrimmed.startsWith("(h)") || nextTrimmed.startsWith("(j)")) -> "i"
                 else -> expectedMap[rawCode]
             } ?: return@mapIndexed box
 

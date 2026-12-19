@@ -17,11 +17,14 @@ import com.example.data.local.ScanRecord
 import com.example.data.local.ScanRepository
 import com.example.data.ocr.BookLayoutFormatter
 import com.example.data.ocr.ImageUtils
+import com.example.data.ocr.OcrStage
 import com.example.data.ocr.OcrStreamEvent
+import com.example.data.ocr.OfflineTesseractOcr
 import com.example.data.ocr.TextRecognitionEngine
 import com.example.data.preferences.UserPrefs
 import com.example.data.preferences.UserPreferencesRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,6 +33,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class AppTab {
     SCAN,
@@ -67,7 +72,9 @@ sealed interface ScanUiState {
         val mode: OcrMode,
         val imagePath: String?,
         val currentPage: Int = 1,
-        val totalPages: Int = 1
+        val totalPages: Int = 1,
+        val progressPercent: Int = 0,
+        val stage: OcrStage = OcrStage.PREPARING_PAGE
     ) : ScanUiState
 
     data class Result(
@@ -104,6 +111,10 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     private val scanRepository = ScanRepository(database.scanDao())
     private val prefsRepository = UserPreferencesRepository(application)
     private val ocrEngine = TextRecognitionEngine(application)
+    private val persistMutex = Mutex()
+    private val deletedRecordIds = mutableSetOf<Long>()
+    private var activeScanJob: Job? = null
+    private val activeScanTempPaths = java.util.Collections.synchronizedList(mutableListOf<String>())
 
     val userPrefs: StateFlow<UserPrefs> = prefsRepository.userPrefs
         .stateIn(
@@ -271,11 +282,14 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
             processImageUri(uris.first())
             return
         }
-        viewModelScope.launch {
+        activeScanJob?.cancel()
+        activeScanTempPaths.clear()
+        activeScanJob = viewModelScope.launch {
             val prefs = userPrefs.value
             val mode = prefs.preferredMode
             val savedPaths = mutableListOf<String>()
             var accumulatedText = ""
+            var highestOverallPct = 0
             try {
                 uris.forEachIndexed { index, uri ->
                     var pageBitmap: Bitmap? = null
@@ -284,12 +298,17 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
                         val savedPath = ImageUtils.saveBitmapLocally(getApplication(), pageBitmap)
                         if (savedPath != null) {
                             savedPaths.add(savedPath)
+                            activeScanTempPaths.add(savedPath)
                         }
+                        val initialBatchPct = OfflineTesseractOcr.computeBatchPercent(index, uris.size, 3)
+                        if (initialBatchPct > highestOverallPct) highestOverallPct = initialBatchPct
                         _scanUiState.value = ScanUiState.Extracting(
                             mode = mode,
                             imagePath = savedPath ?: savedPaths.firstOrNull(),
                             currentPage = index + 1,
-                            totalPages = uris.size
+                            totalPages = uris.size,
+                            progressPercent = highestOverallPct,
+                            stage = OcrStage.PREPARING_PAGE
                         )
                         val pageText = ocrEngine.recognizeOffline(
                             bitmap = pageBitmap,
@@ -297,7 +316,27 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
                             contrastStrength = 0.5f,
                             autoDeskew = true,
                             unwrapParagraphs = prefs.unwrapParagraphs,
-                            twoColumnMode = prefs.twoColumnMode
+                            twoColumnMode = prefs.twoColumnMode,
+                            onProgress = { progress ->
+                                if (_scanUiState.value is ScanUiState.Extracting) {
+                                    val overall = OfflineTesseractOcr.computeBatchPercent(
+                                        pageIndexZeroBased = index,
+                                        totalPages = uris.size,
+                                        pagePercent = progress.percent
+                                    )
+                                    if (overall >= highestOverallPct) {
+                                        highestOverallPct = overall
+                                    }
+                                    _scanUiState.value = ScanUiState.Extracting(
+                                        mode = mode,
+                                        imagePath = savedPath ?: savedPaths.firstOrNull(),
+                                        currentPage = index + 1,
+                                        totalPages = uris.size,
+                                        progressPercent = highestOverallPct,
+                                        stage = progress.stage
+                                    )
+                                }
+                            }
                         ).trim()
                         if (pageText.isNotEmpty()) {
                             accumulatedText = if (accumulatedText.isBlank()) {
@@ -318,6 +357,7 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
+                activeScanTempPaths.clear()
                 handleExtractedResult(
                     extractedText = accumulatedText,
                     mode = mode,
@@ -332,6 +372,10 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
                     mode = mode,
                     imagePath = savedPaths.firstOrNull()
                 )
+            } finally {
+                if (_scanUiState.value !is ScanUiState.Extracting) {
+                    activeScanJob = null
+                }
             }
         }
     }
@@ -355,10 +399,17 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
         twoColumnMode: Boolean = userPrefs.value.twoColumnMode
     ) {
         val mode = (_scanUiState.value as? ScanUiState.Cropping)?.mode ?: userPrefs.value.preferredMode
-        viewModelScope.launch {
+        activeScanJob?.cancel()
+        activeScanTempPaths.clear()
+        activeScanJob = viewModelScope.launch {
             prefsRepository.setUnwrapParagraphs(unwrapParagraphs)
             prefsRepository.setTwoColumnMode(twoColumnMode)
-            _scanUiState.value = ScanUiState.Extracting(mode = mode, imagePath = null)
+            _scanUiState.value = ScanUiState.Extracting(
+                mode = mode,
+                imagePath = null,
+                progressPercent = 2,
+                stage = OcrStage.PREPARING_PAGE
+            )
             processBitmapInternal(
                 bitmap = croppedBitmap,
                 mode = mode,
@@ -367,6 +418,35 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
                 unwrapParagraphs = unwrapParagraphs,
                 twoColumnMode = twoColumnMode
             )
+        }
+    }
+
+    /**
+     * Immediately stops an in-progress single or multi-page OCR scan, cleans up unsaved
+     * temporary images from the aborted run, and returns to the scanner/previous note.
+     */
+    fun cancelActiveScan() {
+        val wasExtracting = _scanUiState.value is ScanUiState.Extracting
+        ocrEngine.cancelOfflineRecognition()
+        val jobToCancel = activeScanJob
+        activeScanJob = null
+        jobToCancel?.cancel()
+
+        val tempSnapshot = synchronized(activeScanTempPaths) {
+            val copy = activeScanTempPaths.toList()
+            activeScanTempPaths.clear()
+            copy
+        }
+        if (tempSnapshot.isNotEmpty()) {
+            val encodedTemp = tempSnapshot.joinToString("\n")
+            NoteWorkspaceCodec.deleteAllSourceFiles(
+                filesDir = getApplication<Application>().filesDir,
+                sourcePathsData = encodedTemp,
+                fallbackImagePath = null
+            )
+        }
+        if (wasExtracting) {
+            _scanUiState.value = ScanUiState.Idle
         }
     }
 
@@ -379,9 +459,19 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
         twoColumnMode: Boolean
     ) {
         var savedPath: String? = null
+        var highestPct = 2
         try {
             savedPath = ImageUtils.saveBitmapLocally(getApplication(), bitmap)
-            _scanUiState.value = ScanUiState.Extracting(mode = mode, imagePath = savedPath)
+            if (savedPath != null) {
+                activeScanTempPaths.add(savedPath)
+            }
+            highestPct = 4
+            _scanUiState.value = ScanUiState.Extracting(
+                mode = mode,
+                imagePath = savedPath,
+                progressPercent = highestPct,
+                stage = OcrStage.PREPARING_PAGE
+            )
 
             val extracted = ocrEngine.recognizeOffline(
                 bitmap = bitmap,
@@ -389,8 +479,25 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
                 contrastStrength = contrastStrength,
                 autoDeskew = autoDeskew,
                 unwrapParagraphs = unwrapParagraphs,
-                twoColumnMode = twoColumnMode
+                twoColumnMode = twoColumnMode,
+                onProgress = { progress ->
+                    if (_scanUiState.value is ScanUiState.Extracting) {
+                        val clamped = progress.percent.coerceIn(0, 100)
+                        if (clamped >= highestPct) {
+                            highestPct = clamped
+                        }
+                        _scanUiState.value = ScanUiState.Extracting(
+                            mode = mode,
+                            imagePath = savedPath,
+                            currentPage = 1,
+                            totalPages = 1,
+                            progressPercent = highestPct,
+                            stage = progress.stage
+                        )
+                    }
+                }
             )
+            activeScanTempPaths.clear()
             handleExtractedResult(
                 extractedText = extracted,
                 mode = mode,
@@ -405,6 +512,10 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
                 mode = mode,
                 imagePath = savedPath
             )
+        } finally {
+            if (_scanUiState.value !is ScanUiState.Extracting) {
+                activeScanJob = null
+            }
         }
     }
 
@@ -445,7 +556,11 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
                     imagePath = existing.imagePath ?: primaryImagePath,
                     sourcePathsData = updatedSourcePathsData
                 )
-                scanRepository.updateScan(updatedRecord)
+                persistMutex.withLock {
+                    if (updatedRecord.id !in deletedRecordIds) {
+                        scanRepository.updateScan(updatedRecord)
+                    }
+                }
                 _appendTarget.value = null
                 _scanUiState.value = ScanUiState.Result(
                     recordId = updatedRecord.id,
@@ -502,18 +617,24 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun persistResult(result: ScanUiState.Result) {
-        scanRepository.updateScan(
-            ScanRecord(
-                id = result.recordId,
-                title = result.title,
-                extractedText = result.text,
-                mode = result.mode.name,
-                imagePath = result.imagePath,
-                createdAt = result.createdAt,
-                sourcePathsData = NoteWorkspaceCodec.encodeSourcePaths(result.sourcePaths),
-                outputsData = NoteWorkspaceCodec.encodeOutputs(result.outputs)
+        persistMutex.withLock {
+            if (result.recordId in deletedRecordIds) return
+            val latest = (_scanUiState.value as? ScanUiState.Result)
+                ?.takeIf { it.recordId == result.recordId }
+                ?: result
+            scanRepository.updateScan(
+                ScanRecord(
+                    id = latest.recordId,
+                    title = latest.title,
+                    extractedText = latest.text,
+                    mode = latest.mode.name,
+                    imagePath = latest.imagePath,
+                    createdAt = latest.createdAt,
+                    sourcePathsData = NoteWorkspaceCodec.encodeSourcePaths(latest.sourcePaths),
+                    outputsData = NoteWorkspaceCodec.encodeOutputs(latest.outputs)
+                )
             )
-        )
+        }
     }
 
     fun updateResultText(newText: String) {
@@ -701,15 +822,24 @@ class PageLensViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteScan(id: Long) {
         viewModelScope.launch {
-            val existing = scanRepository.getScanById(id)
-            if (existing != null) {
-                FigureDocumentParser.deleteAllFiguresInText(getApplication(), existing.extractedText)
-                NoteWorkspaceCodec.deleteAllOutputFiles(existing.outputsData)
-            }
-            scanRepository.deleteScan(id)
             val current = _scanUiState.value as? ScanUiState.Result
             if (current != null && current.recordId == id) {
                 _scanUiState.value = ScanUiState.Idle
+            }
+            persistMutex.withLock {
+                deletedRecordIds.add(id)
+                val existing = scanRepository.getScanById(id)
+                if (existing != null) {
+                    val app = getApplication<Application>()
+                    FigureDocumentParser.deleteAllFiguresInText(app, existing.extractedText)
+                    NoteWorkspaceCodec.deleteAllOutputFiles(existing.outputsData)
+                    NoteWorkspaceCodec.deleteAllSourceFiles(
+                        filesDir = app.filesDir,
+                        sourcePathsData = existing.sourcePathsData,
+                        fallbackImagePath = existing.imagePath
+                    )
+                }
+                scanRepository.deleteScan(id)
             }
         }
     }

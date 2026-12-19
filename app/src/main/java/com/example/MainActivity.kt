@@ -316,6 +316,12 @@ fun PageLensApp(viewModel: PageLensViewModel = viewModel()) {
                                 onPickedPhotoUri = viewModel::processImageUri,
                                 onPickedPhotoUris = viewModel::processMultipleImageUris,
                                 onOpenLatestScan = viewModel::openSavedScan,
+                                onCancelScan = {
+                                    viewModel.cancelActiveScan()
+                                    showMessage(
+                                        if (isBengali) "স্ক্যান বাতিল করা হয়েছে" else "Scan cancelled"
+                                    )
+                                },
                                 onDismissErrorOrEmpty = viewModel::closeScanResult,
                                 onShowMessage = showMessage
                             )

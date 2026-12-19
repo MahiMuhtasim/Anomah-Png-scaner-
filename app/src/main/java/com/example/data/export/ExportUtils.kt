@@ -565,8 +565,10 @@ object ExportUtils {
                         val cellPadX = 6f
                         val cellPadY = 5f
 
-                        rows.forEachIndexed { rowIdx, row ->
-                            val isHeader = rowIdx == 0
+                        fun buildRowLayouts(
+                            row: List<String>,
+                            isHeader: Boolean
+                        ): Pair<List<StaticLayout>, Float> {
                             val cellTextPaint = if (isHeader) tableHeaderPaint else tableCellPaint
                             val cellLayouts = (0 until colCount).map { col ->
                                 val cellText = row.getOrNull(col).orEmpty().ifBlank { " " }
@@ -580,11 +582,15 @@ object ExportUtils {
                             }
                             val maxCellH = cellLayouts.maxOf { it.height }.toFloat()
                             val rowH = (maxCellH + cellPadY * 2f).coerceAtLeast(22f)
+                            return cellLayouts to rowH
+                        }
 
-                            if (cursorY + rowH > availableBottom && cursorY > MARGIN_TOP + 24f) {
-                                finishCurrentAndStartNextPage()
-                            }
-
+                        fun drawTableRow(
+                            rowIdx: Int,
+                            isHeader: Boolean,
+                            cellLayouts: List<StaticLayout>,
+                            rowH: Float
+                        ) {
                             var colX = MARGIN_X.toFloat()
                             for (col in 0 until colCount) {
                                 val cellW = colWidths[col]
@@ -604,6 +610,28 @@ object ExportUtils {
                                 colX += cellW
                             }
                             cursorY += rowH
+                        }
+
+                        val headerRowData = rows.firstOrNull()?.let { buildRowLayouts(it, isHeader = true) }
+
+                        rows.forEachIndexed { rowIdx, row ->
+                            val isHeader = rowIdx == 0
+                            val (cellLayouts, rowH) = if (isHeader && headerRowData != null) {
+                                headerRowData
+                            } else {
+                                buildRowLayouts(row, isHeader = isHeader)
+                            }
+
+                            if (cursorY + rowH > availableBottom && cursorY > MARGIN_TOP + 24f) {
+                                finishCurrentAndStartNextPage()
+                                if (!isHeader && headerRowData != null &&
+                                    cursorY + headerRowData.second + rowH <= availableBottom
+                                ) {
+                                    drawTableRow(0, true, headerRowData.first, headerRowData.second)
+                                }
+                            }
+
+                            drawTableRow(rowIdx, isHeader, cellLayouts, rowH)
                         }
                         cursorY += 12f
                     }

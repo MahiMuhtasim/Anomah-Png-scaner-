@@ -55,18 +55,178 @@ object PageFigureExtractor {
      * Pure-Kotlin figure region detector combining dense illustration tiles and connected
      * sparse geometric line-art components while rejecting printed text paragraphs.
      */
+    fun isProseTextLine(box: OcrLineBox): Boolean {
+        val t = box.text.trim()
+        if (t.isEmpty() || FigureDocumentParser.isStandaloneFigureToken(t)) return false
+        val letterOrDigitCount = t.count { it.isLetterOrDigit() }
+        if (letterOrDigitCount >= 8) return true
+        val words = t.split(Regex("\\s+")).count { w -> w.any { it.isLetterOrDigit() } }
+        return words >= 2 && letterOrDigitCount >= 4
+    }
+
+    private fun boxIntersectionArea(
+        ax0: Int, ay0: Int, ax1: Int, ay1: Int,
+        bx0: Int, by0: Int, bx1: Int, by1: Int
+    ): Long {
+        val iw = (min(ax1, bx1) - max(ax0, bx0)).coerceAtLeast(0)
+        val ih = (min(ay1, by1) - max(ay0, by0)).coerceAtLeast(0)
+        return iw.toLong() * ih.toLong()
+    }
+
+    private fun trimBoxAwayFromProseText(
+        box: FigureBox,
+        proseBoxes: List<OcrLineBox>,
+        minW: Int,
+        minH: Int
+    ): FigureBox? {
+        if (proseBoxes.isEmpty()) return box
+        var l = box.left
+        var t = box.top
+        var r = box.right
+        var b = box.bottom
+        val margin = 4
+
+        for (line in proseBoxes) {
+            val inter = boxIntersectionArea(l, t, r, b, line.left, line.top, line.right, line.bottom)
+            if (inter <= 0L) continue
+            val lineW = line.width.coerceAtLeast(1)
+            val lineH = line.height.coerceAtLeast(1)
+            val boxW = (r - l).coerceAtLeast(1)
+            val boxH = (b - t).coerceAtLeast(1)
+            val overlapX = (min(r, line.right) - max(l, line.left)).coerceAtLeast(0)
+            val overlapY = (min(b, line.bottom) - max(t, line.top)).coerceAtLeast(0)
+
+            // Trim edge-grazing horizontal prose lines above/below the figure
+            if (overlapX.toFloat() / lineW.toFloat() >= 0.35f && overlapY < boxH * 0.45f) {
+                if (line.centerY < t + boxH * 0.28f && line.bottom + margin < b) {
+                    t = max(t, line.bottom + margin)
+                } else if (line.centerY > b - boxH * 0.28f && line.top - margin > t) {
+                    b = min(b, line.top - margin)
+                }
+            }
+            // Trim edge-grazing side-by-side prose lines left/right of the figure
+            if (overlapY.toFloat() / lineH.toFloat() >= 0.35f && overlapX < boxW * 0.45f) {
+                if (line.centerX < l + boxW * 0.32f && line.right + margin < r) {
+                    l = max(l, line.right + margin)
+                } else if (line.centerX > r - boxW * 0.32f && line.left - margin > l) {
+                    r = min(r, line.left - margin)
+                }
+            }
+        }
+
+        val nw = r - l
+        val nh = b - t
+        return if (nw >= minW && nh >= minH) {
+            box.copy(left = l, top = t, right = r, bottom = b)
+        } else {
+            null
+        }
+    }
+
+    private fun overlapsSubstantialText(
+        box: FigureBox,
+        knownTextBoxes: List<OcrLineBox>,
+        proseBoxes: List<OcrLineBox>
+    ): Boolean {
+        if (knownTextBoxes.isEmpty()) return false
+        val boxArea = (box.width.toLong() * box.height.toLong()).coerceAtLeast(1L)
+        var proseInsideCount = 0
+
+        for (line in proseBoxes) {
+            val cx = line.centerX
+            val cy = line.centerY
+            val centerInBox = cx >= box.left && cx <= box.right && cy >= box.top && cy <= box.bottom
+            val inter = boxIntersectionArea(
+                box.left, box.top, box.right, box.bottom,
+                line.left, line.top, line.right, line.bottom
+            )
+            val lineArea = (line.width.toLong() * line.height.toLong()).coerceAtLeast(1L)
+            if (centerInBox || inter.toFloat() / lineArea.toFloat() >= 0.45f) {
+                proseInsideCount++
+            }
+        }
+
+        if (proseInsideCount >= 2) return true
+
+        var totalTextAreaInside = 0L
+        var anyTextLineCount = 0
+        var hasCalloutHeaderInside = false
+        for (line in knownTextBoxes) {
+            if (FigureDocumentParser.isStandaloneFigureToken(line.text)) continue
+            val inter = boxIntersectionArea(
+                box.left, box.top, box.right, box.bottom,
+                line.left, line.top, line.right, line.bottom
+            )
+            if (inter > 0L) {
+                totalTextAreaInside += inter
+                val lineArea = (line.width.toLong() * line.height.toLong()).coerceAtLeast(1L)
+                if (inter.toFloat() / lineArea.toFloat() >= 0.35f) {
+                    anyTextLineCount++
+                    if (ExtendedDocumentPatterns.isCalloutBoxTextLine(line.text)) {
+                        hasCalloutHeaderInside = true
+                    }
+                }
+            }
+        }
+        val textAreaRatio = totalTextAreaInside.toFloat() / boxArea.toFloat()
+        if (hasCalloutHeaderInside && textAreaRatio >= 0.08f) return true
+        if (anyTextLineCount >= 2 && textAreaRatio >= 0.14f) return true
+        if (proseInsideCount == 1 && textAreaRatio >= 0.22f) return true
+        return textAreaRatio >= 0.28f
+    }
+
+    /**
+     * Removes only tiny stray single-token OCR label artifacts sitting strictly inside verified
+     * non-text figures so they don't duplicate above/below the image, while keeping all prose
+     * lines and multi-word figure captions completely intact.
+     */
+    fun filterStrayTextInsideFigures(
+        textLines: List<OcrLineBox>,
+        figures: List<PositionedExtractedFigure>
+    ): List<OcrLineBox> {
+        if (textLines.isEmpty() || figures.isEmpty()) return textLines
+        return textLines.filterNot { line ->
+            if (isProseTextLine(line)) return@filterNot false
+            val t = line.text.trim()
+            if (t.length > 6) return@filterNot false
+            val cx = line.centerX
+            val cy = line.centerY
+            figures.any { fig ->
+                cx >= fig.left + 2 && cx <= fig.right - 2 &&
+                    cy >= fig.top + 2 && cy <= fig.bottom - 2
+            }
+        }
+    }
+
     fun detectFigureBoxes(
         gray: IntArray,
         width: Int,
-        height: Int
+        height: Int,
+        knownTextBoxes: List<OcrLineBox> = emptyList()
     ): List<FigureBox> {
         if (width < 80 || height < 80 || gray.size < width * height) return emptyList()
 
         val excludedTables = PageImagePreprocessor.detectBorderedTableGrids(gray, width, height)
+        val proseBoxes = knownTextBoxes.filter { isProseTextLine(it) }
+        val inkMask = PageImagePreprocessor.computeAdaptiveInkMask(gray, width, height)
+        val pageArea = width.toLong() * height.toLong()
         val rawCandidates = mutableListOf<FigureBox>()
 
+        fun exceedsPageFigureCap(bx0: Int, by0: Int, bx1: Int, by1: Int): Boolean {
+            val bw = (bx1 - bx0).coerceAtLeast(1)
+            val bh = (by1 - by0).coerceAtLeast(1)
+            val area = bw.toLong() * bh.toLong()
+            return area >= (pageArea * 0.52f).toLong() || (bw > width * 0.80f && bh > height * 0.65f)
+        }
+
         // 1. Dense diagram / photo tile connected components
-        val tileMask = PageImagePreprocessor.detectDenseDiagramTileMask(gray, width, height)
+        val tileMask = PageImagePreprocessor.detectDenseDiagramTileMask(
+            gray = gray,
+            width = width,
+            height = height,
+            inkMaskOverride = inkMask,
+            excludedTables = excludedTables
+        )
         if (tileMask.cols >= 6 && tileMask.rows >= 6) {
             val tCols = tileMask.cols
             val tRows = tileMask.rows
@@ -109,20 +269,26 @@ object PageFigureExtractor {
                 }
 
                 val pad = (tSize / 3).coerceAtLeast(6)
-                rawCandidates.add(
-                    FigureBox(
-                        left = (minTx * tSize - pad).coerceAtLeast(0),
-                        top = (minTy * tSize - pad).coerceAtLeast(0),
-                        right = ((maxTx + 1) * tSize + pad).coerceAtMost(width),
-                        bottom = ((maxTy + 1) * tSize + pad).coerceAtMost(height),
-                        fromDenseMask = true
+                val cx0 = (minTx * tSize - pad).coerceAtLeast(0)
+                val cy0 = (minTy * tSize - pad).coerceAtLeast(0)
+                val cx1 = ((maxTx + 1) * tSize + pad).coerceAtMost(width)
+                val cy1 = ((maxTy + 1) * tSize + pad).coerceAtMost(height)
+                if (!exceedsPageFigureCap(cx0, cy0, cx1, cy1)) {
+                    rawCandidates.add(
+                        FigureBox(
+                            left = cx0,
+                            top = cy0,
+                            right = cx1,
+                            bottom = cy1,
+                            fromDenseMask = true
+                        )
                     )
-                )
+                }
             }
         }
 
         // 2. Sparse geometry / graph / circuit line-art components (downsampled 8-connected scan)
-        val stride = (min(width, height) / 480).coerceIn(2, 4)
+        val stride = (min(width, height) / 560).coerceIn(2, 3)
         val gw = width / stride
         val gh = height / stride
         if (gw >= 32 && gh >= 32) {
@@ -137,7 +303,7 @@ object PageFigureExtractor {
                     outer@ for (y in y0 until y1) {
                         val off = y * width
                         for (x in x0 until x1) {
-                            if (gray[off + x] < 162) {
+                            if (inkMask[off + x]) {
                                 hasInk = true
                                 break@outer
                             }
@@ -203,17 +369,16 @@ object PageFigureExtractor {
                 val inkFill = cellCount.toFloat() / gSpanArea.toFloat()
 
                 val extremeAspect = bw > bh * 14 || bh > bw * 14
-                val coversWholePage = bw > width * 0.90f && bh > height * 0.80f
                 val tooThinRule = bw < minThinDim || bh < minThinDim
 
                 if (bw >= minDiagW &&
                     bh >= minDiagH &&
                     !extremeAspect &&
-                    !coversWholePage &&
                     !tooThinRule &&
+                    !exceedsPageFigureCap(bx0, by0, bx1, by1) &&
                     inkFill >= 0.025f
                 ) {
-                    if (!looksLikeTouchedTextParagraph(gray, width, bx0, by0, bx1, by1)) {
+                    if (!PageImagePreprocessor.looksLikePrintedTextBlock(inkMask, width, bx0, by0, bx1, by1, height)) {
                         val pad = max(10, min(width, height) / 90)
                         rawCandidates.add(
                             FigureBox(
@@ -232,7 +397,7 @@ object PageFigureExtractor {
         if (rawCandidates.isEmpty()) return emptyList()
 
         // 3. Merge nearby/overlapping candidate boxes into clean figure containers
-        val mergeGap = max(18, min(width, height) / 42)
+        val mergeGap = max(16, min(width, height) / 48)
         val merged = rawCandidates.toMutableList()
         var changed = true
         while (changed) {
@@ -244,11 +409,17 @@ object PageFigureExtractor {
                     val overlapsX = a.left - mergeGap <= b.right && b.left - mergeGap <= a.right
                     val overlapsY = a.top - mergeGap <= b.bottom && b.top - mergeGap <= a.bottom
                     if (overlapsX && overlapsY) {
+                        val candL = min(a.left, b.left)
+                        val candT = min(a.top, b.top)
+                        val candR = max(a.right, b.right)
+                        val candB = max(a.bottom, b.bottom)
+                        // Prevent merging separate elements into a page-swallowing box
+                        if (exceedsPageFigureCap(candL, candT, candR, candB)) continue
                         merged[i] = FigureBox(
-                            left = min(a.left, b.left),
-                            top = min(a.top, b.top),
-                            right = max(a.right, b.right),
-                            bottom = max(a.bottom, b.bottom),
+                            left = candL,
+                            top = candT,
+                            right = candR,
+                            bottom = candB,
                             fromDenseMask = a.fromDenseMask || b.fromDenseMask
                         )
                         merged.removeAt(j)
@@ -259,84 +430,44 @@ object PageFigureExtractor {
             }
         }
 
-        val filtered = if (excludedTables.isEmpty()) {
-            merged
-        } else {
-            merged.filterNot { box ->
-                excludedTables.any { table ->
-                    val interW = (min(box.right, table.right) - max(box.left, table.left)).coerceAtLeast(0)
-                    val interH = (min(box.bottom, table.bottom) - max(box.top, table.top)).coerceAtLeast(0)
-                    val interArea = interW.toLong() * interH.toLong()
-                    if (interArea <= 0L) return@any false
-                    val boxArea = (box.width.toLong() * box.height.toLong()).coerceAtLeast(1L)
-                    val tableArea = (table.width.toLong() * table.height.toLong()).coerceAtLeast(1L)
-                    (interArea.toFloat() / boxArea.toFloat()) >= 0.45f ||
-                        (interArea.toFloat() / tableArea.toFloat()) >= 0.55f
-                }
+        val minTrimW = max(56, (width * 0.085f).roundToInt())
+        val minTrimH = max(56, (height * 0.075f).roundToInt())
+
+        val filtered = merged.mapNotNull { rawBox ->
+            val box = trimBoxAwayFromProseText(rawBox, proseBoxes, minTrimW, minTrimH) ?: return@mapNotNull null
+            if (exceedsPageFigureCap(box.left, box.top, box.right, box.bottom)) {
+                return@mapNotNull null
             }
+            if (overlapsSubstantialText(box, knownTextBoxes, proseBoxes)) {
+                return@mapNotNull null
+            }
+            if (PageImagePreprocessor.looksLikePrintedTextBlock(
+                    inkMask = inkMask,
+                    pageWidth = width,
+                    x0 = box.left,
+                    y0 = box.top,
+                    x1 = box.right,
+                    y1 = box.bottom,
+                    pageHeight = height
+                )
+            ) {
+                return@mapNotNull null
+            }
+            val overlapsTable = excludedTables.any { table ->
+                val interArea = boxIntersectionArea(
+                    box.left, box.top, box.right, box.bottom,
+                    table.left, table.top, table.right, table.bottom
+                )
+                if (interArea <= 0L) return@any false
+                val boxArea = (box.width.toLong() * box.height.toLong()).coerceAtLeast(1L)
+                val tableArea = (table.width.toLong() * table.height.toLong()).coerceAtLeast(1L)
+                (interArea.toFloat() / boxArea.toFloat()) >= 0.45f ||
+                    (interArea.toFloat() / tableArea.toFloat()) >= 0.55f
+            }
+            if (overlapsTable) null else box
         }
 
         return filtered.sortedWith(compareBy<FigureBox>({ it.top }, { it.left }))
-    }
-
-    /**
-     * Rejects accidentally connected text-line paragraphs by counting horizontal ink run transitions
-     * across active dark rows (printed text lines have >= 9 letter transitions across wide bands
-     * alongside regular inter-line white bands, unlike geometric drawings/graphs).
-     */
-    private fun looksLikeTouchedTextParagraph(
-        gray: IntArray,
-        pageWidth: Int,
-        x0: Int,
-        y0: Int,
-        x1: Int,
-        y1: Int
-    ): Boolean {
-        val bw = (x1 - x0).coerceAtLeast(1)
-        val bh = (y1 - y0).coerceAtLeast(1)
-        val rowStep = (bh / 48).coerceAtLeast(1)
-        val transitionsList = mutableListOf<Int>()
-        var whiteRows = 0
-        var sampledRows = 0
-        var totalDarkPx = 0
-        var totalSampledPx = 0
-
-        var y = y0
-        while (y < y1) {
-            sampledRows++
-            val off = y * pageWidth
-            var rowDark = 0
-            var transitions = 0
-            var inRun = false
-            for (x in x0 until x1) {
-                val dark = gray[off + x] < 162
-                if (dark) {
-                    rowDark++
-                    if (!inRun) {
-                        transitions++
-                        inRun = true
-                    }
-                } else {
-                    inRun = false
-                }
-            }
-            totalDarkPx += rowDark
-            totalSampledPx += bw
-            if (rowDark.toFloat() / bw.toFloat() < 0.03f) {
-                whiteRows++
-            } else {
-                transitionsList.add(transitions)
-            }
-            y += rowStep
-        }
-
-        if (transitionsList.isEmpty() || sampledRows == 0) return false
-        transitionsList.sort()
-        val medianTransitions = transitionsList[transitionsList.size / 2]
-        val whiteRowRatio = whiteRows.toFloat() / sampledRows.toFloat()
-        val density = totalDarkPx.toFloat() / totalSampledPx.coerceAtLeast(1).toFloat()
-
-        return medianTransitions >= 9 && whiteRowRatio >= 0.08f && density in 0.12f..0.42f
     }
 
     /**
@@ -518,7 +649,8 @@ object PageFigureExtractor {
     fun extractAndSaveFigures(
         context: Context,
         alignedBitmap: Bitmap,
-        ocrMarginOffsetPx: Int = 24
+        ocrMarginOffsetPx: Int = 24,
+        knownTextBoxes: List<OcrLineBox> = emptyList()
     ): List<PositionedExtractedFigure> {
         val w = alignedBitmap.width
         val h = alignedBitmap.height
@@ -531,7 +663,20 @@ object PageFigureExtractor {
             (299 * ((c ushr 16) and 0xFF) + 587 * ((c ushr 8) and 0xFF) + 114 * (c and 0xFF)) / 1000
         }
 
-        val boxes = detectFigureBoxes(gray, w, h)
+        val alignedTextBoxes = if (ocrMarginOffsetPx != 0) {
+            knownTextBoxes.map { b ->
+                b.copy(
+                    left = (b.left - ocrMarginOffsetPx).coerceIn(0, w),
+                    top = (b.top - ocrMarginOffsetPx).coerceIn(0, h),
+                    right = (b.right - ocrMarginOffsetPx).coerceIn(0, w),
+                    bottom = (b.bottom - ocrMarginOffsetPx).coerceIn(0, h)
+                )
+            }
+        } else {
+            knownTextBoxes
+        }
+
+        val boxes = detectFigureBoxes(gray, w, h, knownTextBoxes = alignedTextBoxes)
         if (boxes.isEmpty()) return emptyList()
 
         val results = mutableListOf<PositionedExtractedFigure>()

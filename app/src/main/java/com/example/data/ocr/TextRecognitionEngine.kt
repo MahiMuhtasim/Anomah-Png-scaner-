@@ -115,20 +115,26 @@ class TextRecognitionEngine(private val context: Context) {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
+    fun cancelOfflineRecognition() {
+        tesseractOcr.cancelActiveRecognition()
+    }
+
     suspend fun recognizeOffline(
         bitmap: Bitmap,
         mode: OcrMode,
         contrastStrength: Float = 0.5f,
         autoDeskew: Boolean = true,
         unwrapParagraphs: Boolean = true,
-        twoColumnMode: Boolean = false
+        twoColumnMode: Boolean = false,
+        onProgress: (OcrProgress) -> Unit = {}
     ): String {
         return when (mode) {
             OcrMode.OFFLINE_ENGLISH -> recognizeEnglishFormatted(
                 bitmap = bitmap,
                 autoDeskew = autoDeskew,
                 unwrapParagraphs = unwrapParagraphs,
-                twoColumnMode = twoColumnMode
+                twoColumnMode = twoColumnMode,
+                onProgress = onProgress
             )
             OcrMode.OFFLINE_BENGALI -> tesseractOcr.recognize(
                 bitmap = bitmap,
@@ -136,7 +142,8 @@ class TextRecognitionEngine(private val context: Context) {
                 contrastStrength = contrastStrength,
                 autoDeskew = autoDeskew,
                 unwrapParagraphs = unwrapParagraphs,
-                twoColumnMode = twoColumnMode
+                twoColumnMode = twoColumnMode,
+                onProgress = onProgress
             )
             OcrMode.OFFLINE_BENGALI_MIXED -> tesseractOcr.recognize(
                 bitmap = bitmap,
@@ -145,7 +152,8 @@ class TextRecognitionEngine(private val context: Context) {
                 autoDeskew = autoDeskew,
                 unwrapParagraphs = unwrapParagraphs,
                 twoColumnMode = twoColumnMode,
-                latinRefiner = { preparedBmp -> extractMlKitLatinLines(preparedBmp) }
+                latinRefiner = { preparedBmp -> extractMlKitLatinLines(preparedBmp) },
+                onProgress = onProgress
             )
         }
     }
@@ -181,12 +189,32 @@ class TextRecognitionEngine(private val context: Context) {
         }
     }
 
+    private suspend fun processMlKitVisionText(bitmap: Bitmap): com.google.mlkit.vision.text.Text {
+        val inputImage = InputImage.fromBitmap(bitmap, 0)
+        return suspendCancellableCoroutine { continuation ->
+            offlineLatinRecognizer.process(inputImage)
+                .addOnSuccessListener { visionText ->
+                    if (continuation.isActive) {
+                        continuation.resume(visionText)
+                    }
+                }
+                .addOnFailureListener { exception ->
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(exception)
+                    }
+                }
+        }
+    }
+
     private suspend fun recognizeEnglishFormatted(
         bitmap: Bitmap,
         autoDeskew: Boolean,
         unwrapParagraphs: Boolean,
-        twoColumnMode: Boolean
+        twoColumnMode: Boolean,
+        onProgress: (OcrProgress) -> Unit = {}
     ): String {
+        currentCoroutineContext().ensureActive()
+        onProgress(OcrProgress(8, OcrStage.PREPARING_PAGE))
         val deskewed = if (autoDeskew) BookLayoutFormatter.deskewBookPage(bitmap) else bitmap
         val spineLeveled = if (autoDeskew) {
             PageImagePreprocessor.dewarpBookSpineCurves(deskewed).also {
@@ -197,51 +225,68 @@ class TextRecognitionEngine(private val context: Context) {
         } else {
             deskewed
         }
-        val extractedFigures = PageFigureExtractor.extractAndSaveFigures(
-            context = context,
-            alignedBitmap = spineLeveled,
-            ocrMarginOffsetPx = 0
-        )
+        currentCoroutineContext().ensureActive()
+        onProgress(OcrProgress(16, OcrStage.DETECTING_TABLES))
         val detectedTables = PageFigureExtractor.detectTableGrids(
             alignedBitmap = spineLeveled,
             ocrMarginOffsetPx = 0
         )
-        val working = PageFigureExtractor.createFigureMaskedCopy(
-            source = spineLeveled,
-            figureBoxes = extractedFigures,
-            marginOffsetPx = 0
-        )
-        if (spineLeveled !== bitmap && spineLeveled !== working && !spineLeveled.isRecycled) {
-            spineLeveled.recycle()
-        }
-        val extraFigureBoxes = extractedFigures.map { it.toOcrLineBox() }
-        val inputImage = InputImage.fromBitmap(working, 0)
+
         return try {
-            suspendCancellableCoroutine { continuation ->
-                offlineLatinRecognizer.process(inputImage)
-                    .addOnSuccessListener { visionText ->
-                        val formatted = BookLayoutFormatter.formatMlKitBookLayout(
-                            visionText = visionText,
-                            unwrapParagraphs = unwrapParagraphs,
-                            twoColumnMode = twoColumnMode,
-                            extraFigureBoxes = extraFigureBoxes,
-                            detectedTables = detectedTables
-                        )
-                        if (continuation.isActive) {
-                            continuation.resume(formatted)
-                        }
-                    }
-                    .addOnFailureListener { exception ->
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(exception)
-                        }
-                    }
+            currentCoroutineContext().ensureActive()
+            onProgress(OcrProgress(25, OcrStage.RECOGNIZING_TEXT))
+            // STRICT TEXT-FIRST: read 100% of the unmasked page before looking for figures.
+            val visionText = processMlKitVisionText(spineLeveled)
+            currentCoroutineContext().ensureActive()
+            onProgress(OcrProgress(72, OcrStage.REFINING_LINES))
+            val rawEnglishLines = visionText.textBlocks.flatMap { block ->
+                val blockLines = block.lines.filter { it.text.isNotBlank() }
+                blockLines.mapIndexedNotNull { idx, line ->
+                    val rect = line.boundingBox ?: return@mapIndexedNotNull null
+                    OcrLineBox(
+                        text = line.text.trim(),
+                        left = rect.left,
+                        top = rect.top,
+                        right = rect.right,
+                        bottom = rect.bottom,
+                        paraBreakAfter = idx == blockLines.lastIndex
+                    )
+                }
             }
+
+            currentCoroutineContext().ensureActive()
+            onProgress(OcrProgress(82, OcrStage.EXTRACTING_FIGURES))
+            val extractedFigures = PageFigureExtractor.extractAndSaveFigures(
+                context = context,
+                alignedBitmap = spineLeveled,
+                ocrMarginOffsetPx = 0,
+                knownTextBoxes = rawEnglishLines
+            )
+            currentCoroutineContext().ensureActive()
+            onProgress(OcrProgress(93, OcrStage.FORMATTING_LAYOUT))
+            val cleanedEnglishLines = PageFigureExtractor.filterStrayTextInsideFigures(
+                textLines = rawEnglishLines,
+                figures = extractedFigures
+            )
+            val combinedLines = cleanedEnglishLines + extractedFigures.map { it.toOcrLineBox() }
+            val result = if (combinedLines.isEmpty()) {
+                ""
+            } else {
+                BookLayoutFormatter.formatStructuredBookLines(
+                    lines = combinedLines,
+                    unwrapParagraphs = unwrapParagraphs,
+                    twoColumnMode = twoColumnMode,
+                    isBengaliMode = false,
+                    detectedTables = detectedTables
+                )
+            }
+            onProgress(OcrProgress(100, OcrStage.FORMATTING_LAYOUT))
+            result
         } finally {
-            if (working !== bitmap && !working.isRecycled) {
-                working.recycle()
+            if (spineLeveled !== bitmap && !spineLeveled.isRecycled) {
+                spineLeveled.recycle()
             }
-            if (deskewed !== bitmap && deskewed !== working && deskewed !== spineLeveled && !deskewed.isRecycled) {
+            if (deskewed !== bitmap && deskewed !== spineLeveled && !deskewed.isRecycled) {
                 deskewed.recycle()
             }
         }

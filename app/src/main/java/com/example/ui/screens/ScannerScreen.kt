@@ -4,10 +4,13 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
@@ -54,6 +58,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -86,6 +91,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.OcrMode
 import com.example.data.local.ScanRecord
+import com.example.data.ocr.OcrStage
 import com.example.ui.ScanUiState
 import com.example.ui.components.CameraScannerView
 import com.example.ui.components.rememberCameraCaptureController
@@ -111,6 +117,7 @@ fun ScannerScreen(
     onPickedPhotoUri: (Uri) -> Unit,
     onPickedPhotoUris: (List<Uri>) -> Unit = { uris -> uris.firstOrNull()?.let(onPickedPhotoUri) },
     onOpenLatestScan: (ScanRecord) -> Unit,
+    onCancelScan: () -> Unit = {},
     onDismissErrorOrEmpty: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -646,7 +653,7 @@ fun ScannerScreen(
             }
         }
 
-        // Extracting Progress Overlay
+        // Real-Time Extracting Progress Overlay (genuine percent + stage + Cancel)
         AnimatedVisibility(
             visible = scanUiState is ScanUiState.Extracting,
             enter = fadeIn(),
@@ -655,10 +662,36 @@ fun ScannerScreen(
         ) {
             val extracting = scanUiState as? ScanUiState.Extracting
             if (extracting != null) {
+                BackHandler(enabled = true) {
+                    onCancelScan()
+                }
+                val realPercent = extracting.progressPercent.coerceIn(0, 100)
+                val targetFraction = realPercent / 100f
+                val animatedFraction by animateFloatAsState(
+                    targetValue = targetFraction,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "ocr_real_progress"
+                )
+                val stageText = stringResource(
+                    when (extracting.stage) {
+                        OcrStage.PREPARING_PAGE ->
+                            if (isBengaliUi) R.string.ocr_stage_preparing_bn else R.string.ocr_stage_preparing_en
+                        OcrStage.DETECTING_TABLES ->
+                            if (isBengaliUi) R.string.ocr_stage_tables_bn else R.string.ocr_stage_tables_en
+                        OcrStage.RECOGNIZING_TEXT ->
+                            if (isBengaliUi) R.string.ocr_stage_recognizing_bn else R.string.ocr_stage_recognizing_en
+                        OcrStage.REFINING_LINES ->
+                            if (isBengaliUi) R.string.ocr_stage_refining_bn else R.string.ocr_stage_refining_en
+                        OcrStage.EXTRACTING_FIGURES ->
+                            if (isBengaliUi) R.string.ocr_stage_figures_bn else R.string.ocr_stage_figures_en
+                        OcrStage.FORMATTING_LAYOUT ->
+                            if (isBengaliUi) R.string.ocr_stage_formatting_bn else R.string.ocr_stage_formatting_en
+                    }
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.72f))
+                        .background(Color.Black.copy(alpha = 0.74f))
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -670,16 +703,35 @@ fun ScannerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 400.dp)
+                            .testTag("extracting_progress_card")
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(36.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(84.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    progress = { animatedFraction },
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    strokeWidth = 7.dp,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Text(
+                                    text = "$realPercent%",
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("extracting_percent_text")
+                                )
+                            }
+
                             Text(
                                 text = stringResource(
                                     when (extracting.mode) {
@@ -694,6 +746,25 @@ fun ScannerScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 textAlign = TextAlign.Center
                             )
+
+                            Text(
+                                text = stageText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.testTag("extracting_stage_text")
+                            )
+
+                            LinearProgressIndicator(
+                                progress = { animatedFraction },
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+
                             if (extracting.totalPages > 1) {
                                 Text(
                                     text = stringResource(
@@ -705,6 +776,34 @@ fun ScannerScreen(
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold,
                                     textAlign = TextAlign.Center
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(2.dp))
+
+                            OutlinedButton(
+                                onClick = onCancelScan,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("cancel_scan_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.StopCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (isBengaliUi) R.string.cancel_scan_bn else R.string.cancel_scan_en
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
