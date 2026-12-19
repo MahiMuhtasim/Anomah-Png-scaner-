@@ -186,9 +186,11 @@ object PageFigureExtractor {
     ): List<OcrLineBox> {
         if (textLines.isEmpty() || figures.isEmpty()) return textLines
         return textLines.filterNot { line ->
-            if (isProseTextLine(line)) return@filterNot false
             val t = line.text.trim()
-            if (t.length > 6) return@filterNot false
+            val isIconGarbage = OfflineTesseractOcr.isDigitIconBurstToken(t) ||
+                OfflineTesseractOcr.isMixedAlnumGarbageToken(t)
+            if (!isIconGarbage && isProseTextLine(line)) return@filterNot false
+            if (!isIconGarbage && t.length > 6) return@filterNot false
             val cx = line.centerX
             val cy = line.centerY
             figures.any { fig ->

@@ -1,9 +1,12 @@
 package com.example.data.ocr
 
+import com.example.data.ocr.lexicon.OfflineLexiconRegistry
+import com.example.data.ocr.lexicon.OfflineSymbolNormalizer
+
 /**
- * Deterministic, 100% offline Bengali OCR structural & non-word repair layer.
- * Only fixes broken Unicode sequences and unambiguous non-words so valid Bengali
- * prose, names, and classical/sadhu-bhasha forms remain untouched.
+ * Deterministic, 100% offline Bengali/English OCR structural, symbol & non-word repair layer.
+ * Only fixes broken Unicode sequences, unambiguous symbols, and verified non-words so valid
+ * Bengali prose, names, and classical/sadhu-bhasha forms remain untouched.
  */
 object BengaliOfflineDictionary {
 
@@ -61,6 +64,11 @@ object BengaliOfflineDictionary {
     private val EN_INTO_MISREAD_REGEX = Regex("(?<![A-Za-z])[mM]to(?=\\s+(?:the|a|an|that|this|his|her|their|our|my|your)\\b)")
     private val EN_CORN_CALLUS_REGEX = Regex("\\bCom/Callus\\b")
 
+    // Context-safe Bengali civics/textbook phrase repairs (keeps standalone valid words untouched)
+    private val SHANTI_SHRINKHALA_REGEX = Regex("শাস্তি([-–\\s]*)শৃঙ্খলা")
+    private val JAL_STHAL_REGEX = Regex("(জল(?:,\\s*ও\\s+|\\s+ও\\s+|,\\s*))ছল(?=\\s|[,.।]|$)")
+    private val CHINER_CONTEXT_REGEX = Regex("(যেমন[-–—]?\\s*)টীনের(?=\\s|[,.।]|$)|টীনের(?=\\s+(?:আয়তন|আয়তন|জনসংখ্যা|সীমানা|রাজধানী))")
+
     // Fill-in-the-blanks & flowchart arrow spacing normalization
     private val FILL_BLANK_UNDERSCORE_REGEX = Regex("(?<=^|\\s)_{3,}(?=\\s|[.,?!\u0964:;)]|$)")
     private val FILL_BLANK_DOTS_REGEX = Regex("(?<=\\s)\\.{4,}(?=\\s|[.,?!\u0964](?:\\s|$)|$)(?!\\s*[0-9\u09E6-\u09EF]{1,4}$)")
@@ -94,8 +102,9 @@ object BengaliOfflineDictionary {
     private val UNIT_POWER2_REGEX = Regex("\\b(cm|mm|km|m|ft)\\^?2\\b")
     private val UNIT_POWER3_REGEX = Regex("\\b(cm|mm|km|m|ft)\\^?3\\b")
 
-    // Word boundary safe token scanner (keeps surrounding punctuation intact)
+    // Word boundary safe token scanners (keep surrounding punctuation intact)
     private val BENGALI_WORD_REGEX = Regex("[\u0980-\u09FF]+")
+    private val ENGLISH_WORD_REGEX = Regex("\\b[A-Za-z0-9]{3,}\\b")
 
     // Strictly unambiguous non-words / broken OCR forms -> verified Bengali spellings
     private val NON_WORD_CORRECTIONS: Map<String, String> = mapOf(
@@ -111,11 +120,6 @@ object BengaliOfflineDictionary {
         "দিলন" to "দিলেন",
         "গেলন" to "গেলেন",
         "করিলন" to "করিলেন",
-        "করিয়া" to "করিয়া",
-        "হইয়া" to "হইয়া",
-        "বলিয়া" to "বলিয়া",
-        "দিয়া" to "দিয়া",
-        "গিয়া" to "গিয়া",
 
         // Common textbook/prose broken conjuncts
         "স্বগীয়" to "স্বর্গীয়",
@@ -194,7 +198,6 @@ object BengaliOfflineDictionary {
         "দ্রবীভত" to "দ্রবীভূত",
         "দ্রবীভুত" to "দ্রবীভূত",
         "দ্রবীয়তা" to "দ্রবণীয়তা",
-        "দ্রবীয়তা" to "দ্রবণীয়তা",
         "অসম্পৃত" to "অসম্পৃক্ত",
         "সম্পৃত" to "সম্পৃক্ত",
         "পদাথ" to "পদার্থ",
@@ -205,13 +208,11 @@ object BengaliOfflineDictionary {
         "তাপমাএা" to "তাপমাত্রা",
         "তাপমাএ" to "তাপমাত্রা",
         "তাপমাএায়" to "তাপমাত্রায়",
-        "তাপমাএায়" to "তাপমাত্রায়",
         "পাএ" to "পাত্র",
         "পাএে" to "পাত্রে",
         "ক্ষেএ" to "ক্ষেত্র",
         "ক্ষেএে" to "ক্ষেত্রে",
         "রাসায়নীক" to "রাসায়নিক",
-        "রাসায়নীক" to "রাসায়নিক",
         "বৈজ্ঞানীক" to "বৈজ্ঞানিক",
         "উদাগরণ" to "উদাহরণ",
         "বিগ্ৰিয়া" to "বিক্রিয়া",
@@ -229,7 +230,6 @@ object BengaliOfflineDictionary {
         "প্যাসেজ্টি" to "প্যাসেজটি",
         "প্যাসেজ্টির" to "প্যাসেজটির",
         "বপড়" to "কাপড়",
-        "বপড়" to "কাপড়",
 
         // Academic & textbook frequent broken conjuncts
         "গুরুত্বপূন" to "গুরুত্বপূর্ণ",
@@ -238,12 +238,10 @@ object BengaliOfflineDictionary {
         "সর্ম্পকে" to "সম্পর্কে",
         "আন্দালন" to "আন্দোলন",
         "সমম্বয়" to "সমন্বয়",
-        "সমম্বয়" to "সমন্বয়",
         "উদাহরন" to "উদাহরণ",
         "সমীকরন" to "সমীকরণ",
         "বর্ননা" to "বর্ণনা",
         "বর্ননায়" to "বর্ণনায়",
-        "বর্ননায়" to "বর্ণনায়",
         "পদ্ধতী" to "পদ্ধতি",
         "অন্তভুক্ত" to "অন্তর্ভুক্ত",
         "স্বরন" to "স্মরণ",
@@ -258,26 +256,25 @@ object BengaliOfflineDictionary {
         "অথনৈতিক" to "অর্থনৈতিক",
         "ভৌগলিক" to "ভৌগোলিক",
         "ভৌগোলীক" to "ভৌগোলিক",
-        "পরিবেশগত" to "পরিবেশগত",
+        // Civics / Bangladesh & Global Studies real scan non-words
+        "লাগরিক" to "নাগরিক",
+        "লাগরিকদের" to "নাগরিকদের",
+        "লাগরিকত্ব" to "নাগরিকত্ব",
+        "অভ্যস্তরে" to "অভ্যন্তরে",
+        "ছলভাগ" to "স্থলভাগ",
         "জলবাযু" to "জলবায়ু",
-        "প্রাকৃতিক" to "প্রাকৃতিক",
         "প্রাকৃর্তিক" to "প্রাকৃতিক",
         "সৌরজগত" to "সৌরজগৎ",
-        "কম্পিউটারের" to "কম্পিউটারের",
         "কম্পিঊটার" to "কম্পিউটার",
-        "ইন্টারনেট" to "ইন্টারনেট",
-        "সফটওয়্যার" to "সফটওয়্যার",
         "তথ্যপ্রযুত্তি" to "তথ্যপ্রযুক্তি",
         "তথ্যপ্রযুক্তী" to "তথ্যপ্রযুক্তি",
         "প্রযুত্তি" to "প্রযুক্তি",
         "প্রযুক্তী" to "প্রযুক্তি",
         "কোষপ্রাচির" to "কোষপ্রাচীর",
-        "মাইটোকন্ড্রিয়া" to "মাইটোকন্ড্রিয়া",
         "মাইটেকন্ড্রিয়া" to "মাইটোকন্ড্রিয়া",
         "প্রোটোপাজম" to "প্রোটোপ্লাজম",
         "ক্লোরোপাস্ট" to "ক্লোরোপ্লাস্ট",
         "নিউকিয়াস" to "নিউক্লিয়াস",
-        "নিউকিয়াস" to "নিউক্লিয়াস",
         "অক্সিজন" to "অক্সিজেন",
         "হাইড্রোজন" to "হাইড্রোজেন",
         "নাইট্রোজন" to "নাইট্রোজেন",
@@ -286,61 +283,34 @@ object BengaliOfflineDictionary {
         "সালোকসংশ্লেষন" to "সালোকসংশ্লেষণ",
         "হৃৎপিন্ড" to "হৃৎপিণ্ড",
         "ফুসফূস" to "ফুসফুস",
-        "মস্তিষ্কের" to "মস্তিষ্কের",
         "মস্তিস্ক" to "মস্তিষ্ক",
         "সমীক্ষন" to "সমীক্ষণ",
         "ব্যাকরন" to "ব্যাকরণ",
         "ব্যাকরনের" to "ব্যাকরণের",
-        "বানানরীতি" to "বানানরীতি",
         "বিভক্তী" to "বিভক্তি",
-        "প্রতিশব্দটি" to "প্রতিশব্দটি",
         "বিপরীতাথক" to "বিপরীতার্থক",
-        "সমানার্থক" to "সমার্থক",
-        "অন্যতম" to "অন্যতম",
         "অন্যতমঁ" to "অন্যতম",
         "উল্যেখ" to "উল্লেখ",
         "উলেখ" to "উল্লেখ",
         "পর্যবেক্ষন" to "পর্যবেক্ষণ",
-        "নিয়ন্ত্রণ" to "নিয়ন্ত্রণ",
         "নিয়নত্রণ" to "নিয়ন্ত্রণ",
-        "প্রতিষ্ঠাতা" to "প্রতিষ্ঠাতা",
         "প্রতিষ্টাতা" to "প্রতিষ্ঠাতা",
-        "প্রতিষ্ঠান" to "প্রতিষ্ঠান",
         "প্রতিষ্টান" to "প্রতিষ্ঠান",
-        "উপস্থাপন" to "উপস্থাপন",
-        "উপস্থাপনা" to "উপস্থাপনা",
-        "শিল্পাচার্য" to "শিল্পাচার্য",
-        "জয়নুল" to "জয়নুল",
-        "প্রত্যক্ষ" to "প্রত্যক্ষ",
-        "পরোক্ষ" to "পরোক্ষ",
-        "আকস্মিক" to "আকস্মিক",
-        "আবশ্যিক" to "আবশ্যিক",
         "প্রাসংগিক" to "প্রাসঙ্গিক",
-        "সামাজিক" to "সামাজিক",
         "সামাজীক" to "সামাজিক",
-        "রাজনৈতিক" to "রাজনৈতিক",
         "রাজনৈতীক" to "রাজনৈতিক",
-        "সাংস্কৃতিক" to "সাংস্কৃতিক",
         "সাংস্কৃতীক" to "সাংস্কৃতিক",
-        "ঐতিহাসিক" to "ঐতিহাসিক",
         "ঐতিহাসীক" to "ঐতিহাসিক",
-        "পারিপার্শ্বিক" to "পারিপার্শ্বিক",
         "পারিপাশ্বিক" to "পারিপার্শ্বিক",
-        "আন্তর্জাতিক" to "আন্তর্জাতিক",
         "আন্তজাতিক" to "আন্তর্জাতিক",
-        "পরিসংখ্যান" to "পরিসংখ্যান",
         "পরিসংখান" to "পরিসংখ্যান",
-        "সমীকরণটি" to "সমীকরণটি",
         "সমীকরনটি" to "সমীকরণটি",
         "চতুভুজ" to "চতুর্ভুজ",
-        "ত্রিভুজটি" to "ত্রিভুজটি",
         "ত্রিভৃজ" to "ত্রিভুজ",
         "বর্গক্ষেএ" to "বর্গক্ষেত্র",
         "আয়তক্ষেএ" to "আয়তক্ষেত্র",
         "ক্ষেএফল" to "ক্ষেত্রফল",
-        "পরিসীমা" to "পরিসীমা",
         "পরীসীমা" to "পরিসীমা",
-        "সমকোণী" to "সমকোণী",
         "সমকোনী" to "সমকোণী",
 
         // Common accidentally fused two-word pairs from tight book kerning
@@ -362,10 +332,16 @@ object BengaliOfflineDictionary {
         "পটাশিয়ম" to "পটাশিয়াম"
     )
 
+    private val BASE_BENGALI_ENTRIES: List<Pair<String, String>> by lazy {
+        NON_WORD_CORRECTIONS.entries.map { it.key to it.value }
+    }
+
     private val NORMALIZED_CORRECTIONS: Map<String, String> by lazy {
-        NON_WORD_CORRECTIONS.entries.associate { (k, v) ->
-            normalizeForm(k) to normalizeForm(v)
-        }
+        OfflineLexiconRegistry.buildNormalizedBengaliMap(BASE_BENGALI_ENTRIES, ::normalizeForm)
+    }
+
+    private val ENGLISH_CORRECTIONS: Map<String, String> by lazy {
+        OfflineLexiconRegistry.buildEnglishMap()
     }
 
     private val NORMALIZED_SCIENCE_CORRECTIONS: Map<String, String> by lazy {
@@ -373,6 +349,9 @@ object BengaliOfflineDictionary {
             normalizeForm(k) to normalizeForm(v)
         }
     }
+
+    internal fun auditLexicon(): OfflineLexiconRegistry.LexiconAudit =
+        OfflineLexiconRegistry.audit(BASE_BENGALI_ENTRIES, ::normalizeForm)
 
     private fun normalizeForm(input: String): String {
         var text = input
@@ -429,9 +408,11 @@ object BengaliOfflineDictionary {
             }
             sb.toString()
         }
+        text = OfflineSymbolNormalizer.normalizeGeneralSymbols(text)
         text = correctEnglishOcrLine(text)
 
         if (isScienceMathContext) {
+            text = OfflineSymbolNormalizer.normalizeScienceMathSymbols(text)
             for ((regex, replacement) in CHEMICAL_FORMULA_MAP) {
                 text = regex.replace(text, replacement)
             }
@@ -439,14 +420,15 @@ object BengaliOfflineDictionary {
             text = UNIT_POWER3_REGEX.replace(text, "$1³")
             val hasMathOperatorOnLine = text.any { it == '=' || it == '+' || it == '−' || it == '×' || it == '÷' }
             if (hasMathOperatorOnLine) {
-                text = text
-                    .replace("+-", "±")
-                    .replace("!=", "≠")
-                    .replace("<=", "≤")
-                    .replace(">=", "≥")
                 text = ALGEBRA_POWER2_REGEX.replace(text, "$1²")
                 text = ALGEBRA_POWER3_REGEX.replace(text, "$1³")
             }
+        }
+
+        text = SHANTI_SHRINKHALA_REGEX.replace(text, "শান্তি$1শৃঙ্খলা")
+        text = JAL_STHAL_REGEX.replace(text, "$1স্থল")
+        text = CHINER_CONTEXT_REGEX.replace(text) { m ->
+            if (m.groupValues[1].isNotEmpty()) "${m.groupValues[1]}চীনের" else "চীনের"
         }
 
         return BENGALI_WORD_REGEX.replace(text) { match ->
@@ -459,13 +441,20 @@ object BengaliOfflineDictionary {
 
     fun correctEnglishOcrLine(line: String): String {
         if (line.isBlank()) return line
-        var text = EN_I_WAS_APOS_REGEX.replace(line, "I was")
+        var text = OfflineSymbolNormalizer.normalizeGeneralSymbols(line)
+        text = EN_I_WAS_APOS_REGEX.replace(text, "I was")
         text = EN_PRONOUN_MISREAD_REGEX.replace(text, "I")
         text = EN_TWO_MISREAD_REGEX.replace(text, "two")
         text = EN_INTO_MISREAD_REGEX.replace(text) { m ->
             if (m.value.first().isUpperCase()) "Into" else "into"
         }
         text = EN_CORN_CALLUS_REGEX.replace(text, "Corn/Callus")
+        text = ENGLISH_WORD_REGEX.replace(text) { match ->
+            val raw = match.value
+            ENGLISH_CORRECTIONS[raw] ?: ENGLISH_CORRECTIONS[raw.lowercase()]?.let { fixed ->
+                if (raw.first().isUpperCase()) fixed.replaceFirstChar { it.uppercaseChar() } else fixed
+            } ?: raw
+        }
         text = FILL_BLANK_UNDERSCORE_REGEX.replace(text, "______")
         text = FILL_BLANK_DOTS_REGEX.replace(text, "______")
         if (text.contains("→") || text.contains("⇒") || text.contains("->") || text.contains("=>")) {

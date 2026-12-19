@@ -1699,6 +1699,188 @@ class BookLayoutFormatterTest {
         }
         assertEquals(100, prev)
     }
+
+    @Test
+    fun stripsMapIconGarbageKeepsTightBoundsAndRepairsCivicsTextbookText() {
+        fun w(t: String, conf: Float, left: Int, top: Int, right: Int) =
+            RawOcrWord(text = t, conf = conf, left = left, top = top, right = right, bottom = top + 28)
+
+        // 1. Raw OCR lines simulating left-column prose next to the Bangladesh population icon map
+        val rawLines = listOf(
+            RawOcrLine(
+                listOf(
+                    w("একটি", 93f, 80, 100, 140),
+                    w("788888", 68f, 520, 100, 680),
+                    w("রাষ্ট্র", 94f, 150, 100, 210),
+                    w("হিসেবে", 92f, 220, 100, 310),
+                    w("প্রতিষ্ঠিত", 91f, 320, 100, 420)
+                ),
+                lineConf = 86f, left = 80, top = 100, right = 680, bottom = 128
+            ),
+            RawOcrLine(
+                listOf(
+                    w("বাংলাদেশ", 94f, 80, 140, 190),
+                    w("রাষ্ট্রের", 93f, 200, 140, 290),
+                    w("উপাদানগুলো", 92f, 300, 140, 420),
+                    w("Lpazan2et", 65f, 540, 140, 720)
+                ),
+                lineConf = 86f, left = 80, top = 140, right = 720, bottom = 168
+            ),
+            RawOcrLine(
+                listOf(
+                    w("সংক্ষেপে", 93f, 80, 180, 190),
+                    w("আমরা", 94f, 200, 180, 270),
+                    w("জেনে", 92f, 280, 180, 340),
+                    w("নিই।", 92f, 350, 180, 410),
+                    w("22907017100", 72f, 530, 180, 710),
+                    w("0", 70f, 720, 180, 740)
+                ),
+                lineConf = 82f, left = 80, top = 180, right = 740, bottom = 208
+            ),
+            RawOcrLine(
+                listOf(
+                    w("দরকার", 92f, 80, 220, 160),
+                    w("তার", 93f, 170, 220, 220),
+                    w("সবগুলোই", 91f, 230, 220, 340),
+                    w("৪০৮৮২.", 71f, 540, 220, 660)
+                ),
+                lineConf = 84f, left = 80, top = 220, right = 660, bottom = 248
+            )
+        )
+
+        val filtered = OfflineTesseractOcr.filterExtractedLines(
+            rawLines = rawLines,
+            isBengaliMode = true,
+            twoColumnMode = false
+        )
+        assertEquals("All 4 prose lines should survive with map-icon garbage stripped", 4, filtered.size)
+        // Verify tight bounding boxes (must NOT extend into the right-side map at x>=520)
+        assertTrue("Line 0 right bound must shrink to prose (<=420), got ${filtered[0].right}", filtered[0].right <= 420)
+        assertTrue("Line 1 right bound must shrink to prose (<=420), got ${filtered[1].right}", filtered[1].right <= 420)
+        assertTrue("Line 2 right bound must shrink to prose (<=410), got ${filtered[2].right}", filtered[2].right <= 410)
+        assertTrue("Line 3 right bound must shrink to prose (<=340), got ${filtered[3].right}", filtered[3].right <= 340)
+
+        val filteredText = filtered.joinToString("\n") { it.text }
+        assertFalse("788888 must be stripped:\n$filteredText", filteredText.contains("788888"))
+        assertFalse("Lpazan2et must be stripped:\n$filteredText", filteredText.contains("Lpazan2et"))
+        assertFalse("22907017100 must be stripped:\n$filteredText", filteredText.contains("22907017100"))
+        assertFalse("৪০৮৮২. must be stripped:\n$filteredText", filteredText.contains("৪০৮৮২"))
+
+        // 2. Formatter post-processing scrub, spelling fixes, heading colons, and safe preservation
+        val civicsPageLines = listOf(
+            OcrLineBox("বাংলাদেশ ও বাংলাদেশের লাগরিক", left = 80, top = 40, right = 500, bottom = 70),
+            OcrLineBox("২. ভূখণ্ড: নির্দিষ্ট ভূখণ্ড বলতে জল, ছল ও আকাশসীমাকে বোঝায়।", left = 80, top = 85, right = 720, bottom = 115),
+            OcrLineBox("যেমন- টীনের আয়তন প্রায় ৯৫,৯৬,৯৬০ বর্গকিলোমিটার।", left = 80, top = 125, right = 720, bottom = 155),
+            OcrLineBox("সিঙ্গাপুর ও ভ্যাটিকানের আয়তন যথাক্রমে ৭১৮ বর্গকিলোমিটার ও ০.৪৪ বর্গকিলোমিটার।", left = 80, top = 165, right = 760, bottom = 195),
+            OcrLineBox("৩. সরকার: রাষ্ট্রের শাস্তি-শৃঙ্খলা রক্ষার জন্য সরকার আইন প্রণয়ন করে।", left = 80, top = 205, right = 740, bottom = 235),
+            OcrLineBox("8. সার্বভৌমত্ব: রাষ্ট্র তার অভ্যস্তরে যে কাউকে নির্দেশ দিতে পারে।", left = 80, top = 245, right = 720, bottom = 275),
+            OcrLineBox("কাজ: ঢাকা ও লন্ডনকে রাষ্ট্র বলা যাবে কি না আলোচনা করো।", left = 80, top = 285, right = 720, bottom = 315),
+            OcrLineBox("একটি 788888 রাষ্ট্র হিসাবে তা ৪০৮৮২. দরকার।", left = 80, top = 325, right = 720, bottom = 355),
+            OcrLineBox("Lpazan2et সংক্ষেপে 22907017100 0 আমরা জেনে নিই।", left = 80, top = 365, right = 720, bottom = 395),
+            OcrLineBox("জনগোষ্ঠী: ১৯৭১ সালের পর ২০২৪ সালে মোট জনসংখ্যা ১৭ কোটি ১০ লক্ষ।", left = 80, top = 405, right = 760, bottom = 435),
+            OcrLineBox("মোবাইল: 01712345678", left = 80, top = 445, right = 420, bottom = 475),
+            OcrLineBox("রাসায়নিক সংকেত: H2O, CO2 এবং H2SO4।", left = 80, top = 485, right = 540, bottom = 515),
+            OcrLineBox("অন্যায় করলে শাস্তি হয়, ছল ভালো নয়, টিনের চাল মজবুত।", left = 80, top = 525, right = 720, bottom = 555)
+        )
+
+        val formatted = BookLayoutFormatter.formatStructuredBookLines(
+            lines = civicsPageLines,
+            unwrapParagraphs = true,
+            twoColumnMode = false,
+            isBengaliMode = true
+        )
+
+        // Real misreads repaired
+        assertTrue("লাগরিক -> নাগরিক:\n$formatted", formatted.contains("নাগরিক"))
+        assertTrue("অভ্যস্তরে -> অভ্যন্তরে:\n$formatted", formatted.contains("অভ্যন্তরে"))
+        assertTrue("শাস্তি-শৃঙ্খলা -> শান্তি-শৃঙ্খলা:\n$formatted", formatted.contains("শান্তি-শৃঙ্খলা"))
+        assertTrue("জল, ছল ও -> জল, স্থল ও:\n$formatted", formatted.contains("জল, স্থল ও"))
+        assertTrue("যেমন- টীনের আয়তন -> যেমন- চীনের আয়তন:\n$formatted", formatted.contains("যেমন- চীনের আয়তন"))
+        assertTrue("8. সার্বভৌমত্ব -> ৪. সার্বভৌমত্ব:\n$formatted", formatted.contains("৪. সার্বভৌমত্ব:"))
+
+        // Heading colons preserved
+        for (heading in listOf("ভূখণ্ড:", "সরকার:", "সার্বভৌমত্ব:", "কাজ:", "জনগোষ্ঠী:")) {
+            assertTrue("Heading colon must be preserved for $heading:\n$formatted", formatted.contains(heading))
+        }
+
+        // Map garbage scrubbed cleanly in post-processing too
+        assertFalse("788888 leaked:\n$formatted", formatted.contains("788888"))
+        assertFalse("৪০৮৮২ leaked:\n$formatted", formatted.contains("৪০৮৮২"))
+        assertFalse("Lpazan2et leaked:\n$formatted", formatted.contains("Lpazan2et"))
+        assertFalse("22907017100 leaked:\n$formatted", formatted.contains("22907017100"))
+        assertFalse("Orphan 0 after digit burst leaked:\n$formatted", formatted.contains("সংক্ষেপে 0"))
+
+        // Real numbers, phone number, science formulas preserved
+        for (keep in listOf("৯৫,৯৬,৯৬০", "৭১৮", "০.৪৪", "১৯৭১", "২০২৪", "১৭", "01712345678")) {
+            assertTrue("Genuine number/phone $keep must be preserved:\n$formatted", formatted.contains(keep))
+        }
+        assertTrue("Science formulas must survive:\n$formatted", formatted.contains("H₂O") || formatted.contains("H2O"))
+        assertTrue("CO2 must survive:\n$formatted", formatted.contains("CO₂") || formatted.contains("CO2"))
+        assertTrue("H2SO4 must survive:\n$formatted", formatted.contains("H₂SO₄") || formatted.contains("H2SO4"))
+
+        // Valid standalone Bengali words untouched
+        assertTrue("Standalone শাস্তি untouched:\n$formatted", formatted.contains("শাস্তি হয়"))
+        assertTrue("Standalone ছল untouched:\n$formatted", formatted.contains("ছল ভালো নয়"))
+        assertTrue("Standalone টিনের untouched:\n$formatted", formatted.contains("টিনের চাল"))
+    }
+
+    @Test
+    fun auditsZeroDuplicateOfflineLexiconEntriesAndNormalizesSymbols() {
+        val audit = com.example.data.ocr.BengaliOfflineDictionary.auditLexicon()
+
+        assertTrue(
+            "Expected ZERO duplicate Bengali keys (bn=${audit.uniqueBengaliCount}), found ${audit.duplicateBengaliKeys.size}: ${audit.duplicateBengaliKeys}",
+            audit.duplicateBengaliKeys.isEmpty()
+        )
+        assertTrue(
+            "Expected ZERO duplicate English keys, found ${audit.duplicateEnglishKeys.size}: ${audit.duplicateEnglishKeys}",
+            audit.duplicateEnglishKeys.isEmpty()
+        )
+        assertTrue(
+            "Expected ZERO identity Bengali keys, found ${audit.identityBengaliKeys.size}: ${audit.identityBengaliKeys}",
+            audit.identityBengaliKeys.isEmpty()
+        )
+        assertTrue(
+            "Expected ZERO identity English keys, found ${audit.identityEnglishKeys.size}: ${audit.identityEnglishKeys}",
+            audit.identityEnglishKeys.isEmpty()
+        )
+        assertTrue(
+            "Expected >= 1000 total unique entries + symbol rules, got ${audit.totalUniqueEntries} (bn=${audit.uniqueBengaliCount}, en=${audit.uniqueEnglishCount}, sym=${audit.symbolRuleCount})",
+            audit.totalUniqueEntries >= 1000
+        )
+
+        // Spot-check Bengali textbook fixes across all categories
+        val fixedBn = com.example.data.ocr.BengaliOfflineDictionary.correctLine(
+            "রাষ্টের কতৃপক্ষ নিবাচন ও পদাথবিজ্ঞান, জীববিজান, বীজগনিত, এবং পযায়সারণি বিষয়ে নিদেশনা দিয়েছে।"
+        )
+        assertTrue("রাষ্টের -> রাষ্ট্রের:\n$fixedBn", fixedBn.contains("রাষ্ট্রের"))
+        assertTrue("কতৃপক্ষ -> কর্তৃপক্ষ:\n$fixedBn", fixedBn.contains("কর্তৃপক্ষ"))
+        assertTrue("নিবাচন -> নির্বাচন:\n$fixedBn", fixedBn.contains("নির্বাচন"))
+        assertTrue("পদাথবিজ্ঞান -> পদার্থবিজ্ঞান:\n$fixedBn", fixedBn.contains("পদার্থবিজ্ঞান"))
+        assertTrue("জীববিজান -> জীববিজ্ঞান:\n$fixedBn", fixedBn.contains("জীববিজ্ঞান"))
+        assertTrue("বীজগনিত -> বীজগণিত:\n$fixedBn", fixedBn.contains("বীজগণিত"))
+        assertTrue("পযায়সারণি -> পর্যায় সারণি:\n$fixedBn", fixedBn.contains("পর্যায় সারণি"))
+        assertTrue("নিদেশনা -> নির্দেশনা:\n$fixedBn", fixedBn.contains("নির্দেশনা"))
+
+        // Spot-check English OCR typos
+        val fixedEn = com.example.data.ocr.BengaliOfflineDictionary.correctEnglishOcrLine(
+            "Teh goverment improved educatlon and scientlfic knowlege."
+        )
+        assertEquals("The government improved education and scientific knowledge.", fixedEn)
+
+        // Spot-check general & science symbol normalization
+        val fixedSym = com.example.data.ocr.BengaliOfflineDictionary.correctLine(
+            "[x] তাপমাত্রা 25 deg C, আর্দ্রতা 60 %, মূল্য ৳ 500, A <-> B, C => D, এবং রাসায়নিক বিক্রিয়া: Ca(OH)2 + H2SO4 -> CaSO4 + H2O, বেগ 9.8 m/s2, x^2 != y^2 ~= 0।",
+            isScienceMathContext = true
+        )
+        assertTrue("Checkbox:\n$fixedSym", fixedSym.startsWith("☑ "))
+        assertTrue("Degree:\n$fixedSym", fixedSym.contains("25°C"))
+        assertTrue("Percent:\n$fixedSym", fixedSym.contains("60%"))
+        assertTrue("Taka:\n$fixedSym", fixedSym.contains("৳500"))
+        assertTrue("Arrows:\n$fixedSym", fixedSym.contains("A ↔ B") && fixedSym.contains("C ⇒ D"))
+        assertTrue("Chemical formulas:\n$fixedSym", fixedSym.contains("Ca(OH)₂") && fixedSym.contains("H₂SO₄") && fixedSym.contains("CaSO₄") && fixedSym.contains("H₂O"))
+        assertTrue("Units & algebra:\n$fixedSym", fixedSym.contains("m/s²") && fixedSym.contains("x²") && fixedSym.contains("≠") && fixedSym.contains("≈"))
+    }
 }
 
 

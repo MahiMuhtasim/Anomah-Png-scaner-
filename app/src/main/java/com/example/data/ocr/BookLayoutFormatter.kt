@@ -855,10 +855,13 @@ object BookLayoutFormatter {
     private val INLINE_SPECK_DOT_BN_REGEX = Regex("([\u0980-\u09FF]{2,})\\.+\\s*(?=[\u0980-\u09FF])")
     private val INLINE_SPECK_TIGHT_COLON_BN_REGEX = Regex("([\u0985-\u09DC\u09DF]{2,}):(?=[\u0985-\u09DC\u09DF])")
     private val MID_LINE_SPECK_COLON_BN_REGEX = Regex("(?<=\\s)([\u0985-\u09DC\u09DF]{2,}):\\s+(?=[\u0985-\u09DC\u09DF])")
+    private val LEADING_NUMBERED_BN_MARKER_PREFIX_REGEX = Regex("^(?:[0-9\u09E6-\u09EF]{1,3}|[ক-হ])[.)]\\s+$")
     private val TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX = Regex("([\u0964?!])[.,:;]+")
     private val TRAILING_COLON_SEMI_BN_LINE_REGEX = Regex(
-        "([\u0980-\u09FF])(?:;+|(?<!হলো|হল|যথা|যেমন|নিম্নরূপ|আছে|হয়|হয়|উপকরণ|প্রণালি|প্রণালী|পদ্ধতি|পরিবেশন|সমাধান|উদাহরণ|গঠন|সিলেবাস|পাঠ্যক্রম|বিষয়|বিষয়|তারিখ|প্রশ্ন|উত্তর|সংজ্ঞা|সূত্র|মোট|সর্বমোট|টাকা|বিল|নাম|রোল|শ্রেণি|শ্রেণী|শাখা|নোট|বিজ্ঞপ্তি|লক্ষণ|ফলাফল|সিদ্ধান্ত|সতর্কতা|করণীয়|করণীয়|তালিকা|পার্থক্য|বৈশিষ্ট্য|কারণ|উপসংহার|ব্যাখ্যা|প্রমাণ|উদ্দীপক|বিবরণ|অংশ|উদ্দেশ্য|শিখনফল|কাজ):+)$"
+        "([\u0980-\u09FF])(?:;+|(?<!হলো|হল|যথা|যেমন|নিম্নরূপ|আছে|হয়|হয়|উপকরণ|প্রণালি|প্রণালী|পদ্ধতি|পরিবেশন|সমাধান|উদাহরণ|গঠন|সিলেবাস|পাঠ্যক্রম|বিষয়|বিষয়|তারিখ|প্রশ্ন|উত্তর|সংজ্ঞা|সূত্র|মোট|সর্বমোট|টাকা|বিল|নাম|রোল|শ্রেণি|শ্রেণী|শাখা|নোট|বিজ্ঞপ্তি|লক্ষণ|ফলাফল|সিদ্ধান্ত|সতর্কতা|করণীয়|করণীয়|তালিকা|পার্থক্য|বৈশিষ্ট্য|কারণ|উপসংহার|ব্যাখ্যা|প্রমাণ|উদ্দীপক|বিবরণ|অংশ|উদ্দেশ্য|শিখনফল|কাজ|ভূখণ্ড|সরকার|সার্বভৌমত্ব|জনগোষ্ঠী|জনসংখ্যা):+)$"
     )
+    private val LEADING_ASCII_EIGHT_BN_REGEX = Regex("^8([.)])(?=\\s+[\u0980-\u09FF])")
+    private val PHONE_CONTEXT_LINE_REGEX = Regex("(?:ফোন|মোবাইল|যোগাযোগ|হেল্পলাইন|Phone|Mobile|Tel|Call|Contact)\\s*[:ঃ]?", RegexOption.IGNORE_CASE)
     private val REPEATED_PUNCT_BURST_REGEX = Regex("[.:;]{2,}")
     private val NUMBER_COLON_NOISE_REGEX = Regex(
         "(^|\\s)(?:[0-9\u09E6-\u09EF]+:[0-9\u09E6-\u09EF:]*:|(?:[0-9]+:[\u09E6-\u09EF]+|[\u09E6-\u09EF]+:[0-9]+)[0-9\u09E6-\u09EF:]*)(?=\\s|$)"
@@ -938,7 +941,14 @@ object BookLayoutFormatter {
             current = TRAILING_SPECK_QUOTE_REGEX.replace(current, "$1")
             current = INLINE_SPECK_DOT_BN_REGEX.replace(current, "$1 ")
             current = INLINE_SPECK_TIGHT_COLON_BN_REGEX.replace(current, "$1 ")
-            current = MID_LINE_SPECK_COLON_BN_REGEX.replace(current, "$1 ")
+            current = MID_LINE_SPECK_COLON_BN_REGEX.replace(current) { match ->
+                val prefix = current.substring(0, match.range.first)
+                if (LEADING_NUMBERED_BN_MARKER_PREFIX_REGEX.matches(prefix)) {
+                    match.value
+                } else {
+                    "${match.groupValues[1]} "
+                }
+            }
             current = TRAILING_STRAY_PUNCT_AFTER_STOP_REGEX.replace(current, "$1")
             current = BENGALI_SPACE_BEFORE_PUNCT_REGEX.replace(current, "$1")
             current = TRAILING_COLON_SEMI_BN_LINE_REGEX.replace(current, "$1")
@@ -950,6 +960,31 @@ object BookLayoutFormatter {
                 line = current,
                 isScienceMathContext = isScienceMathPage || BengaliOfflineDictionary.detectScienceMathContext(current)
             )
+            current = LEADING_ASCII_EIGHT_BN_REGEX.replace(current, "৪$1")
+            // Scrub isolated map/icon noise tokens (e.g. "788888", "22907017100 0", "Lpazan2et", "৪০৮৮২.")
+            // strictly inside Bengali-dominant lines, sparing phone numbers, years, decimals, and comma numbers.
+            if (isBengaliMode &&
+                !PHONE_CONTEXT_LINE_REGEX.containsMatchIn(current) &&
+                current.count { it in '\u0980'..'\u09FF' } >= 4
+            ) {
+                val tokens = current.split(" ").toMutableList()
+                val kept = ArrayList<String>(tokens.size)
+                var droppedBigDigitBurst = false
+                for (tok in tokens) {
+                    val isBigBurst = OfflineTesseractOcr.isDigitIconBurstToken(tok)
+                    val isMixedJunk = OfflineTesseractOcr.isMixedAlnumGarbageToken(tok)
+                    val isOrphanZeroAfterBurst = droppedBigDigitBurst && (tok == "0" || tok == "০")
+                    if (isBigBurst || isMixedJunk || isOrphanZeroAfterBurst) {
+                        droppedBigDigitBurst = isBigBurst
+                        continue
+                    }
+                    droppedBigDigitBurst = false
+                    kept.add(tok)
+                }
+                if (kept.size != tokens.size) {
+                    current = kept.joinToString(" ")
+                }
+            }
             current = MULTI_SPACE_REGEX.replace(current, " ").trim()
             current = TRAILING_ORPHAN_DEGREE_REGEX.replace(current, "").trim()
             current = STRAY_LEADING_LINE_PUNCT_REGEX.replace(current, "").trim()

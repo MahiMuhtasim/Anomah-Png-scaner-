@@ -401,7 +401,18 @@ class OfflineTesseractOcr(private val context: Context) {
                     val saneLength = retryText.length >= (box.text.length * 0.55f).toInt().coerceAtLeast(3) &&
                         retryText.length <= (box.text.length * 1.45f).toInt().coerceAtLeast(box.text.length + 4)
 
-                    if (retryText.isNotEmpty() && validScript && saneLength && retryConf > origConf + 4f) {
+                    val origBnWords = box.text.split(' ').count { countBengaliChars(it) >= 2 }
+                    val retryBnWords = retryText.split(' ').count { countBengaliChars(it) >= 2 }
+                    val retryIntroducesGarbage = isBengaliMode && retryText.split(' ').any { tok ->
+                        isMixedAlnumGarbageToken(tok) || isDigitIconBurstToken(tok)
+                    }
+                    if (retryText.isNotEmpty() &&
+                        validScript &&
+                        saneLength &&
+                        retryConf > origConf + 4f &&
+                        retryBnWords >= origBnWords &&
+                        !retryIntroducesGarbage
+                    ) {
                         updated[idx] = box.copy(text = retryText)
                     }
                 } catch (_: Exception) {
@@ -496,6 +507,51 @@ class OfflineTesseractOcr(private val context: Context) {
         private fun countLatinChars(s: String): Int = s.count { it in 'A'..'Z' || it in 'a'..'z' }
 
         private fun isLatinToken(s: String): Boolean = countLatinChars(s) > 0 && countBengaliChars(s) == 0
+
+        private val CHEMICAL_FORMULA_ALLOW_REGEX = Regex("^(?:[A-Z][a-z]?[0-9]?){1,5}$")
+        private val NUMERIC_UNIT_ALLOW_REGEX = Regex(
+            "^[0-9]+(?:st|nd|rd|th|cm|mm|km|kg|mg|gm|ml|Hz|kHz|MHz|kV|mV|kW|MW|px|dp|sp|KB|MB|GB|TB|D|G)$",
+            RegexOption.IGNORE_CASE
+        )
+        private val REPEATED_IDENTICAL_DIGIT_BURST_REGEX = Regex("([0-9\u09E6-\u09EF])\\1{3,}")
+        private val LONG_UNFORMATTED_ASCII_DIGITS_REGEX = Regex("^[0-9]{5,}$")
+        private val LONG_UNFORMATTED_BN_DIGITS_REGEX = Regex("^[\u09E6-\u09EF]{5,}$")
+
+        /**
+         * Detects hallucinated mixed letter+digit+letter garbage (e.g. "Lpazan2et") from diagram/map icons
+         * while sparing genuine chemical formulas (H2O, CO2, C6H12O6), ordinals (16th), and units (5km).
+         */
+        internal fun isMixedAlnumGarbageToken(raw: String): Boolean {
+            val core = raw.trim { !it.isLetterOrDigit() }
+            if (core.length < 4) return false
+            if (core in KNOWN_SCIENCE_TOKENS) return false
+            if (raw.contains('@') || raw.contains("http", ignoreCase = true) || raw.contains("www.", ignoreCase = true)) {
+                return false
+            }
+            val hasLetter = core.any { it in 'A'..'Z' || it in 'a'..'z' }
+            val hasDigit = core.any { it in '0'..'9' }
+            if (!hasLetter || !hasDigit) return false
+            if (CHEMICAL_FORMULA_ALLOW_REGEX.matches(core) || NUMERIC_UNIT_ALLOW_REGEX.matches(core)) return false
+            val hasLetterDigitLetter = Regex("[A-Za-z]+[0-9]+[A-Za-z]+").containsMatchIn(core)
+            val hasDigitLetterDigit = Regex("[0-9]+[A-Za-z]+[0-9]+").containsMatchIn(core)
+            return hasLetterDigitLetter || hasDigitLetterDigit || core.length >= 6
+        }
+
+        /**
+         * Detects map/icon dot-cluster digit hallucinations (e.g. "788888", "22907017100", "৪০৮৮২.")
+         * while sparing comma-formatted book numbers (৯৫,৯৬,৯৬০), decimals (০.৪৪), and 4-digit years (১৯৭১, 2024).
+         */
+        internal fun isDigitIconBurstToken(raw: String): Boolean {
+            val trimmed = raw.trim()
+            if (trimmed.contains(',') || trimmed.contains('/') || trimmed.contains('-')) return false
+            val core = trimmed.trimEnd('.', ',', ';', ':', '।')
+            if (core.length < 4) return false
+            if (core.contains('.')) return false
+            if (REPEATED_IDENTICAL_DIGIT_BURST_REGEX.containsMatchIn(core)) return true
+            if (LONG_UNFORMATTED_ASCII_DIGITS_REGEX.matches(core)) return true
+            if (LONG_UNFORMATTED_BN_DIGITS_REGEX.matches(core)) return true
+            return false
+        }
 
         internal fun mergeDualEngineLatinLines(
             tessLines: List<OcrLineBox>,
@@ -612,7 +668,11 @@ class OfflineTesseractOcr(private val context: Context) {
                         continue
                     }
 
-                    // 3. Guard Bengali-context lines against Tesseract ben+eng Latin hallucinations
+                    // 3. Guard Bengali-context lines against Tesseract ben+eng Latin & map-icon digit hallucinations
+                    if (isBengaliMode && lineHasBengali && isDigitIconBurstToken(t) && w.conf < 94f) {
+                        keep[i] = false
+                        continue
+                    }
                     if (isBengaliMode && lineHasBengali && isLatinToken(t)) {
                         val core = t.trim { !it.isLetterOrDigit() }
                         val hasDigit = t.any { it.isDigit() }
@@ -622,6 +682,10 @@ class OfflineTesseractOcr(private val context: Context) {
                             if (w.conf < minUnitConf) {
                                 keep[i] = false
                             }
+                            continue
+                        }
+                        if (isMixedAlnumGarbageToken(t) && w.conf < 94f) {
+                            keep[i] = false
                             continue
                         }
 
@@ -703,14 +767,21 @@ class OfflineTesseractOcr(private val context: Context) {
                         (isLatinToken(w.text) && w.text.trim { !it.isLetterOrDigit() }.length <= 3 && w.conf < 90f)
                 }
 
+                // Compute tight bounding box strictly from KEPT words so trimmed map/diagram tails
+                // never stretch the prose line box across an adjacent figure box.
+                val tightLeft = keptWords.minOf { it.left }
+                val tightTop = keptWords.minOf { it.top }
+                val tightRight = keptWords.maxOf { it.right }
+                val tightBottom = keptWords.maxOf { it.bottom }
+
                 candidates.add(
                     CandidateLine(
                         lineBox = OcrLineBox(
                             text = joined,
-                            left = raw.left,
-                            top = raw.top,
-                            right = raw.right,
-                            bottom = raw.bottom,
+                            left = tightLeft,
+                            top = tightTop,
+                            right = tightRight,
+                            bottom = tightBottom,
                             paraBreakAfter = raw.paraBreakAfter
                         ),
                         lineConf = raw.lineConf,
@@ -790,8 +861,12 @@ class OfflineTesseractOcr(private val context: Context) {
                     core !in KNOWN_SCIENCE_TOKENS &&
                     (core.length <= 3 || w.conf < 86f || !core.any { it.lowercaseChar() in "aeiouy" })
             }
+            val iconBurstCount = words.count { w ->
+                isMixedAlnumGarbageToken(w.text) || isDigitIconBurstToken(w.text)
+            }
             return avgConf < 82f ||
                 latinGibberishCount >= 2 ||
+                iconBurstCount >= 1 ||
                 words.all { it.text.length <= 2 } ||
                 words.any { w ->
                     w.text.any { it in CORRUPT_SYMBOLS || it == '=' || it == '<' || it == '>' || it == '|' || it == '_' || it == '$' || it == '\\' }
