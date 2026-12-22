@@ -146,7 +146,7 @@ object PageFigureExtractor {
             }
         }
 
-        if (proseInsideCount >= 2) return true
+        if (proseInsideCount >= 1) return true
 
         var totalTextAreaInside = 0L
         var anyTextLineCount = 0
@@ -160,7 +160,7 @@ object PageFigureExtractor {
             if (inter > 0L) {
                 totalTextAreaInside += inter
                 val lineArea = (line.width.toLong() * line.height.toLong()).coerceAtLeast(1L)
-                if (inter.toFloat() / lineArea.toFloat() >= 0.35f) {
+                if (inter.toFloat() / lineArea.toFloat() >= 0.30f) {
                     anyTextLineCount++
                     if (ExtendedDocumentPatterns.isCalloutBoxTextLine(line.text)) {
                         hasCalloutHeaderInside = true
@@ -169,16 +169,46 @@ object PageFigureExtractor {
             }
         }
         val textAreaRatio = totalTextAreaInside.toFloat() / boxArea.toFloat()
-        if (hasCalloutHeaderInside && textAreaRatio >= 0.08f) return true
-        if (anyTextLineCount >= 2 && textAreaRatio >= 0.14f) return true
-        if (proseInsideCount == 1 && textAreaRatio >= 0.22f) return true
-        return textAreaRatio >= 0.28f
+        if (hasCalloutHeaderInside) return true
+        if (anyTextLineCount >= 2 && textAreaRatio >= 0.10f) return true
+        return textAreaRatio >= 0.22f
     }
 
     /**
-     * Removes only tiny stray single-token OCR label artifacts sitting strictly inside verified
-     * non-text figures so they don't duplicate above/below the image, while keeping all prose
-     * lines and multi-word figure captions completely intact.
+     * Rejects bordered single-row rectangular text/activity boxes (e.g. "কাজ : ...") that have
+     * continuous top/bottom box lines and horizontal text-line cadence inside the inner padding.
+     */
+    private fun looksLikeBorderedTextBox(
+        inkMask: BooleanArray,
+        pageWidth: Int,
+        pageHeight: Int,
+        box: FigureBox
+    ): Boolean {
+        val bw = box.width
+        val bh = box.height
+        if (bw < 100 || bh < 34 || bw < bh * 1.4f) return false
+        val padX = (bw * 0.04f).roundToInt().coerceIn(4, 18)
+        val padY = (bh * 0.14f).roundToInt().coerceIn(4, 14)
+        val ix0 = (box.left + padX).coerceIn(0, pageWidth - 1)
+        val ix1 = (box.right - padX).coerceIn(ix0 + 1, pageWidth)
+        val iy0 = (box.top + padY).coerceIn(0, pageHeight - 1)
+        val iy1 = (box.bottom - padY).coerceIn(iy0 + 1, pageHeight)
+        if (ix1 - ix0 < 60 || iy1 - iy0 < 14) return false
+        return PageImagePreprocessor.looksLikePrintedTextBlock(
+            inkMask = inkMask,
+            pageWidth = pageWidth,
+            x0 = ix0,
+            y0 = iy0,
+            x1 = ix1,
+            y1 = iy1,
+            pageHeight = pageHeight
+        )
+    }
+
+    /**
+     * Removes only tiny stray single-token OCR label artifacts (<= 3 chars, like vertex letters A/B/O)
+     * or unmistakable map-icon garbage sitting strictly inside verified non-text figures so genuine
+     * short Bengali words are never deleted.
      */
     fun filterStrayTextInsideFigures(
         textLines: List<OcrLineBox>,
@@ -190,7 +220,7 @@ object PageFigureExtractor {
             val isIconGarbage = OfflineTesseractOcr.isDigitIconBurstToken(t) ||
                 OfflineTesseractOcr.isMixedAlnumGarbageToken(t)
             if (!isIconGarbage && isProseTextLine(line)) return@filterNot false
-            if (!isIconGarbage && t.length > 6) return@filterNot false
+            if (!isIconGarbage && t.length > 3) return@filterNot false
             val cx = line.centerX
             val cy = line.centerY
             figures.any { fig ->
@@ -440,6 +470,14 @@ object PageFigureExtractor {
             if (exceedsPageFigureCap(box.left, box.top, box.right, box.bottom)) {
                 return@mapNotNull null
             }
+            // Reject thin spine/shadow/tabletop strips hugging the outer 2% photo edges
+            val touchesVertEdge = box.left <= (width * 0.02f).roundToInt() || box.right >= (width * 0.98f).roundToInt()
+            val touchesHorizEdge = box.top <= (height * 0.02f).roundToInt() || box.bottom >= (height * 0.98f).roundToInt()
+            val isThinEdgeStrip = (touchesVertEdge && box.width < box.height * 0.28f) ||
+                (touchesHorizEdge && box.height < box.width * 0.22f)
+            if (isThinEdgeStrip) {
+                return@mapNotNull null
+            }
             if (overlapsSubstantialText(box, knownTextBoxes, proseBoxes)) {
                 return@mapNotNull null
             }
@@ -455,6 +493,9 @@ object PageFigureExtractor {
             ) {
                 return@mapNotNull null
             }
+            if (looksLikeBorderedTextBox(inkMask, width, height, box)) {
+                return@mapNotNull null
+            }
             val overlapsTable = excludedTables.any { table ->
                 val interArea = boxIntersectionArea(
                     box.left, box.top, box.right, box.bottom,
@@ -467,6 +508,12 @@ object PageFigureExtractor {
                     (interArea.toFloat() / tableArea.toFloat()) >= 0.55f
             }
             if (overlapsTable) null else box
+        }
+
+        // If candidate figures collectively swallow > 46% of the entire page, it's a shadowed photo, not diagrams.
+        val totalFigArea = filtered.sumOf { it.width.toLong() * it.height.toLong() }
+        if (totalFigArea > (pageArea * 0.46f).toLong() && knownTextBoxes.size >= 3) {
+            return emptyList()
         }
 
         return filtered.sortedWith(compareBy<FigureBox>({ it.top }, { it.left }))
@@ -664,6 +711,9 @@ object PageFigureExtractor {
             val c = pixels[i]
             (299 * ((c ushr 16) and 0xFF) + 587 * ((c ushr 8) and 0xFF) + 114 * (c and 0xFF)) / 1000
         }
+        // Strip dark scanner/tabletop borders and spiral binding holes before figure detection
+        // so book spines & page borders are never mistaken for diagrams.
+        VisualQualityAnalyzer.stripDarkMarginsAndSpiralHolesInPlace(gray, w, h)
 
         val alignedTextBoxes = if (ocrMarginOffsetPx != 0) {
             knownTextBoxes.map { b ->

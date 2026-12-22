@@ -1881,7 +1881,183 @@ class BookLayoutFormatterTest {
         assertTrue("Chemical formulas:\n$fixedSym", fixedSym.contains("Ca(OH)₂") && fixedSym.contains("H₂SO₄") && fixedSym.contains("CaSO₄") && fixedSym.contains("H₂O"))
         assertTrue("Units & algebra:\n$fixedSym", fixedSym.contains("m/s²") && fixedSym.contains("x²") && fixedSym.contains("≠") && fixedSym.contains("≈"))
     }
+
+    @Test
+    fun preventsFalseFiguresValidWordCutsAndScrambledSingleColumn() {
+        // 1. Bordered single-row activity box ("কাজ : ...") + dark edge spine shadow strip must NOT become FigureBoxes
+        val w = 520
+        val h = 640
+        val gray = IntArray(w * h) { 248 }
+
+        // Dark vertical left-edge book-spine shadow strip (within outer 2% edge)
+        for (y in 20 until h - 20) {
+            for (x in 0..8) {
+                gray[y * w + x] = 28
+            }
+        }
+        // Dark horizontal bottom tabletop edge shadow strip (within outer 2% edge)
+        for (y in h - 10 until h) {
+            for (x in 15 until w - 15) {
+                gray[y * w + x] = 25
+            }
+        }
+
+        // Single-row bordered activity/callout box (e.g. "কাজ : ঢাকা ও লন্ডনকে রাষ্ট্র বলা যাবে কি না...")
+        val boxL = 36
+        val boxR = 484
+        val boxT = 180
+        val boxB = 248
+        for (x in boxL..boxR) {
+            gray[boxT * w + x] = 20
+            gray[(boxT + 1) * w + x] = 20
+            gray[boxB * w + x] = 20
+            gray[(boxB - 1) * w + x] = 20
+        }
+        for (y in boxT..boxB) {
+            gray[y * w + boxL] = 20
+            gray[y * w + boxL + 1] = 20
+            gray[y * w + boxR] = 20
+            gray[y * w + boxR - 1] = 20
+        }
+        // Draw crisp single-row text strokes across the activity box
+        for (y in 202..224) {
+            for (x in 52 until 468) {
+                if ((x % 11) < 4 && (x / 55) % 2 == 0 || (x % 9) < 3 && (x / 55) % 2 == 1) {
+                    gray[y * w + x] = 24
+                }
+            }
+        }
+
+        val knownText = listOf(
+            OcrLineBox("কাজ: ঢাকা ও লন্ডনকে রাষ্ট্র বলা যাবে কি না আলোচনা করো।", left = 48, top = 198, right = 472, bottom = 228)
+        )
+        val detectedNoFig = PageFigureExtractor.detectFigureBoxes(gray, w, h, knownTextBoxes = knownText)
+        assertTrue(
+            "Activity box and photo-edge spine/tabletop shadows must NOT become FigureBoxes, got: $detectedNoFig",
+            detectedNoFig.isEmpty()
+        )
+
+        // Even with NO knownTextBoxes, bordered single-row text box and outer-edge shadow strips must be rejected
+        val detectedBlind = PageFigureExtractor.detectFigureBoxes(gray, w, h, knownTextBoxes = emptyList())
+        assertTrue(
+            "Even without OCR hints, single-row bordered text box and spine shadows must NOT become FigureBoxes, got: $detectedBlind",
+            detectedBlind.isEmpty()
+        )
+
+        // Single prose line overlapping a shaded block must also reject figure extraction
+        val shaded = IntArray(w * h) { 250 }
+        for (y in 300..440) {
+            for (x in 60..420) {
+                shaded[y * w + x] = 85
+            }
+        }
+        val singleProse = listOf(
+            OcrLineBox("রাষ্ট্র গঠনের সবচেয়ে গুরুত্বপূর্ণ উপাদান হলো সার্বভৌমত্ব।", left = 72, top = 345, right = 408, bottom = 378)
+        )
+        val detectedSingleProse = PageFigureExtractor.detectFigureBoxes(shaded, w, h, knownTextBoxes = singleProse)
+        assertTrue(
+            "A shaded block containing a prose line must NOT become a FigureBox, got: $detectedSingleProse",
+            detectedSingleProse.isEmpty()
+        )
+
+        // 2. filterStrayTextInsideFigures spares 4-6 char Bengali words while removing <=3 char vertex labels
+        val positionedFig = PageFigureExtractor.PositionedExtractedFigure(
+            ref = com.example.data.local.InlineFigureRef("fig_keep_bn", FigureRenderMode.SKETCH, 260, 220),
+            left = 100,
+            top = 100,
+            right = 360,
+            bottom = 320
+        )
+        val insideCandidates = listOf(
+            OcrLineBox("A", left = 180, top = 160, right = 198, bottom = 180),
+            OcrLineBox("পদ্মা", left = 150, top = 210, right = 220, bottom = 240),
+            OcrLineBox("সরকার", left = 240, top = 210, right = 320, bottom = 240)
+        )
+        val keptText = PageFigureExtractor.filterStrayTextInsideFigures(insideCandidates, listOf(positionedFig))
+        assertFalse("Tiny vertex label 'A' inside figure should be dropped", keptText.any { it.text == "A" })
+        assertTrue("4-char Bengali word 'পদ্মা' must be spared", keptText.any { it.text == "পদ্মা" })
+        assertTrue("5-char Bengali word 'সরকার' must be spared", keptText.any { it.text == "সরকার" })
+
+        // 3. Valid 5-7 digit numbers & BD mobile numbers without "মোবাইল:" prefix survive; garbage bursts stripped
+        fun rw(t: String, conf: Float, left: Int, top: Int, right: Int) =
+            RawOcrWord(text = t, conf = conf, left = left, top = top, right = right, bottom = top + 28)
+
+        val numberRawLines = listOf(
+            RawOcrLine(
+                listOf(
+                    rw("রোল", 92f, 60, 60, 110),
+                    rw("৫০০০০", 86f, 120, 60, 200),
+                    rw("এবং", 93f, 210, 60, 260),
+                    rw("কোড", 91f, 270, 60, 325),
+                    rw("12345", 85f, 335, 60, 415),
+                    rw("যোগাযোগ", 90f, 425, 60, 520),
+                    rw("01712345678", 85f, 530, 60, 690)
+                ),
+                lineConf = 88f, left = 60, top = 60, right = 690, bottom = 88
+            ),
+            RawOcrLine(
+                listOf(
+                    rw("নম্বর", 91f, 60, 105, 130),
+                    rw("০১৭১২৩৪৫৬৭৮", 84f, 140, 105, 310),
+                    rw("নয়", 68f, 320, 105, 360)
+                ),
+                lineConf = 82f, left = 60, top = 105, right = 360, bottom = 133
+            ),
+            RawOcrLine(
+                listOf(
+                    rw("ভূখণ্ড", 62f, 60, 150, 150)
+                ),
+                lineConf = 62f, left = 60, top = 150, right = 150, bottom = 178
+            ),
+            RawOcrLine(
+                listOf(
+                    rw("একটি", 92f, 60, 195, 120),
+                    rw("788888", 68f, 130, 195, 230),
+                    rw("Lpazan2et", 65f, 240, 195, 370),
+                    rw("22907017100", 72f, 380, 195, 530),
+                    rw("৪০৮৮২.", 71f, 540, 195, 630),
+                    rw("বাক্য", 90f, 640, 195, 700)
+                ),
+                lineConf = 80f, left = 60, top = 195, right = 700, bottom = 223
+            )
+        )
+        val filteredNums = OfflineTesseractOcr.filterExtractedLines(numberRawLines, isBengaliMode = true, twoColumnMode = false)
+        val filteredNumsText = filteredNums.joinToString("\n") { it.text }
+        for (keep in listOf("৫০০০০", "12345", "01712345678", "০১৭১২৩৪৫৬৭৮", "নয়", "ভূখণ্ড")) {
+            assertTrue("Valid number/word/heading '$keep' must survive:\n$filteredNumsText", filteredNumsText.contains(keep))
+        }
+        for (drop in listOf("788888", "Lpazan2et", "22907017100", "৪০৮৮২")) {
+            assertFalse("Icon garbage '$drop' must be stripped:\n$filteredNumsText", filteredNumsText.contains(drop))
+        }
+
+        // Formatter post-processing must also preserve 5-7 digit numbers & prefixless BD mobile numbers
+        val postText = BookLayoutFormatter.postProcessOfflineText(
+            "মোট ৫০০০০ টাকা, কোড 12345, নম্বর 01712345678 ও ০১৭১২৩৪৫৬৭৮। 788888 22907017100 ৪০৮৮২. Lpazan2et",
+            isBengaliMode = true
+        )
+        for (keep in listOf("৫০০০০", "12345", "01712345678", "০১৭১২৩৪৫৬৭৮")) {
+            assertTrue("Formatter must preserve '$keep':\n$postText", postText.contains(keep))
+        }
+        for (drop in listOf("788888", "22907017100", "৪০৮৮২", "Lpazan2et")) {
+            assertFalse("Formatter must scrub '$drop':\n$postText", postText.contains(drop))
+        }
+
+        // 4. Single-column page with indented/off-center lines lacking a real white gutter must NOT split into 2 columns
+        val singleColIndented = listOf(
+            OcrLineBox("বাংলাদেশ একটি স্বাধীন ও সার্বভৌম রাষ্ট্র।", left = 60, top = 40, right = 420, bottom = 68),
+            OcrLineBox("১৯৭১ সালে এটি স্বাধীনতা অর্জন করে।", left = 380, top = 42, right = 680, bottom = 70),
+            OcrLineBox("নির্দিষ্ট ভূখণ্ড রাষ্ট্রের অন্যতম উপাদান।", left = 60, top = 86, right = 425, bottom = 114),
+            OcrLineBox("জল, স্থল ও আকাশসীমা এর অন্তর্ভুক্ত।", left = 390, top = 88, right = 690, bottom = 116),
+            OcrLineBox("সরকার রাষ্ট্রের সকল কাজ পরিচালনা করে।", left = 60, top = 132, right = 415, bottom = 160),
+            OcrLineBox("জনগণ সরকারের বৈধ আদেশ মেনে চলে।", left = 395, top = 134, right = 700, bottom = 162),
+            OcrLineBox("সার্বভৌমত্ব রাষ্ট্রের সর্বোচ্চ ক্ষমতা।", left = 60, top = 178, right = 422, bottom = 206),
+            OcrLineBox("এটি রাষ্ট্রকে অন্য শক্তি থেকে মুক্ত রাখে।", left = 392, top = 180, right = 705, bottom = 208),
+            OcrLineBox("বাংলাদেশের জনসংখ্যা প্রায় ১৭ কোটি।", left = 60, top = 224, right = 418, bottom = 252),
+            OcrLineBox("এর অর্ধেক নারী এবং অর্ধেক পুরুষ।", left = 394, top = 226, right = 695, bottom = 254)
+        )
+        assertFalse(
+            "Lines overlapping without a real white gutter must NOT be detected as 2-column layout",
+            BookLayoutFormatter.detectAutoTwoColumnLayout(singleColIndented, medianH = 28f)
+        )
+    }
 }
-
-
-

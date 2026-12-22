@@ -415,9 +415,9 @@ object PageImagePreprocessor {
                 val idx = rowOff + x
                 val lum = gray[idx]
                 val localDrop = localMean - lum
-                val isHardBlack = lum < 72
-                val isLocalInk = localDrop >= 16 && lum < 210
-                val isTexturedHalftone = if (lum < 170) {
+                val isHardBlack = lum < 42
+                val isLocalInk = localDrop >= 18 && lum < 210
+                val isTexturedHalftone = if (lum < 165) {
                     val left2 = gray[rowOff + max(0, x - 2)]
                     val top2 = gray[up2 + x]
                     abs(lum - left2) >= 14 || abs(lum - top2) >= 14

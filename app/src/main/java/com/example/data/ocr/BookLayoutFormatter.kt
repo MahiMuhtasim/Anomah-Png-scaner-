@@ -583,7 +583,7 @@ object BookLayoutFormatter {
         }
 
         if (leftCol.size < 4 || rightCol.size < 4) return false
-        if (spanning.size > 2 && spanning.size > (lines.size * 0.18f).roundToInt()) return false
+        if (spanning.size > 2 && spanning.size > (lines.size * 0.15f).roundToInt()) return false
 
         val leftTop = leftCol.minOf { it.top }
         val leftBottom = leftCol.maxOf { it.bottom }
@@ -591,7 +591,11 @@ object BookLayoutFormatter {
         val rightBottom = rightCol.maxOf { it.bottom }
         val overlap = (min(leftBottom, rightBottom) - max(leftTop, rightTop)).coerceAtLeast(0)
         val maxColHeight = max(leftBottom - leftTop, rightBottom - rightTop).coerceAtLeast(1)
-        if (overlap.toFloat() / maxColHeight.toFloat() < 0.48f) return false
+        if (overlap.toFloat() / maxColHeight.toFloat() < 0.58f) return false
+
+        val rawGutterGap = rightCol.minOf { it.left } - leftCol.maxOf { it.right }
+        if (rawGutterGap < (medianH * 1.3f).roundToInt()) return false
+        if ((leftCol.size < 5 || rightCol.size < 5) && rawGutterGap < (medianH * 2.0f).roundToInt()) return false
 
         // Reject 2-up MCQ or Comparison Tables: count horizontally paired rows with same baseline
         val mcqRightHits = rightCol.count {
@@ -939,6 +943,31 @@ object BookLayoutFormatter {
             current = STANDALONE_HALANT_FRAGMENT_REGEX.replace(current, "$1")
             current = LEADING_SPECK_QUOTE_REGEX.replace(current, "$1")
             current = TRAILING_SPECK_QUOTE_REGEX.replace(current, "$1")
+            // Scrub isolated map/icon noise tokens (e.g. "788888", "22907017100 0", "Lpazan2et", "৪০৮৮২.")
+            // before INLINE_SPECK_DOT_BN_REGEX strips the stray trailing period on tokens like "৪০৮৮২.".
+            // Spares phone numbers, years, decimals, comma numbers, and round 5-7 digit numbers.
+            if (isBengaliMode &&
+                !PHONE_CONTEXT_LINE_REGEX.containsMatchIn(current) &&
+                current.count { it in '\u0980'..'\u09FF' } >= 4
+            ) {
+                val tokens = current.split(" ")
+                val kept = ArrayList<String>(tokens.size)
+                var droppedBigDigitBurst = false
+                for (tok in tokens) {
+                    val isBigBurst = OfflineTesseractOcr.isUnambiguousDigitBurstWithoutConf(tok)
+                    val isMixedJunk = OfflineTesseractOcr.isMixedAlnumGarbageToken(tok)
+                    val isOrphanZeroAfterBurst = droppedBigDigitBurst && (tok == "0" || tok == "০")
+                    if (isBigBurst || isMixedJunk || isOrphanZeroAfterBurst) {
+                        droppedBigDigitBurst = isBigBurst
+                        continue
+                    }
+                    droppedBigDigitBurst = false
+                    kept.add(tok)
+                }
+                if (kept.size != tokens.size) {
+                    current = kept.joinToString(" ")
+                }
+            }
             current = INLINE_SPECK_DOT_BN_REGEX.replace(current, "$1 ")
             current = INLINE_SPECK_TIGHT_COLON_BN_REGEX.replace(current, "$1 ")
             current = MID_LINE_SPECK_COLON_BN_REGEX.replace(current) { match ->
@@ -961,30 +990,6 @@ object BookLayoutFormatter {
                 isScienceMathContext = isScienceMathPage || BengaliOfflineDictionary.detectScienceMathContext(current)
             )
             current = LEADING_ASCII_EIGHT_BN_REGEX.replace(current, "৪$1")
-            // Scrub isolated map/icon noise tokens (e.g. "788888", "22907017100 0", "Lpazan2et", "৪০৮৮২.")
-            // strictly inside Bengali-dominant lines, sparing phone numbers, years, decimals, and comma numbers.
-            if (isBengaliMode &&
-                !PHONE_CONTEXT_LINE_REGEX.containsMatchIn(current) &&
-                current.count { it in '\u0980'..'\u09FF' } >= 4
-            ) {
-                val tokens = current.split(" ").toMutableList()
-                val kept = ArrayList<String>(tokens.size)
-                var droppedBigDigitBurst = false
-                for (tok in tokens) {
-                    val isBigBurst = OfflineTesseractOcr.isDigitIconBurstToken(tok)
-                    val isMixedJunk = OfflineTesseractOcr.isMixedAlnumGarbageToken(tok)
-                    val isOrphanZeroAfterBurst = droppedBigDigitBurst && (tok == "0" || tok == "০")
-                    if (isBigBurst || isMixedJunk || isOrphanZeroAfterBurst) {
-                        droppedBigDigitBurst = isBigBurst
-                        continue
-                    }
-                    droppedBigDigitBurst = false
-                    kept.add(tok)
-                }
-                if (kept.size != tokens.size) {
-                    current = kept.joinToString(" ")
-                }
-            }
             current = MULTI_SPACE_REGEX.replace(current, " ").trim()
             current = TRAILING_ORPHAN_DEGREE_REGEX.replace(current, "").trim()
             current = STRAY_LEADING_LINE_PUNCT_REGEX.replace(current, "").trim()

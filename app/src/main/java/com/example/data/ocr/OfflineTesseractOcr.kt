@@ -398,8 +398,8 @@ class OfflineTesseractOcr(private val context: Context) {
                     } else {
                         countLatinChars(retryText) >= 3
                     }
-                    val saneLength = retryText.length >= (box.text.length * 0.55f).toInt().coerceAtLeast(3) &&
-                        retryText.length <= (box.text.length * 1.45f).toInt().coerceAtLeast(box.text.length + 4)
+                    val saneLength = retryText.length >= (box.text.length * 0.78f).toInt().coerceAtLeast(3) &&
+                        retryText.length <= (box.text.length * 1.35f).toInt().coerceAtLeast(box.text.length + 4)
 
                     val origBnWords = box.text.split(' ').count { countBengaliChars(it) >= 2 }
                     val retryBnWords = retryText.split(' ').count { countBengaliChars(it) >= 2 }
@@ -409,7 +409,7 @@ class OfflineTesseractOcr(private val context: Context) {
                     if (retryText.isNotEmpty() &&
                         validScript &&
                         saneLength &&
-                        retryConf > origConf + 4f &&
+                        retryConf > origConf + 8f &&
                         retryBnWords >= origBnWords &&
                         !retryIntroducesGarbage
                     ) {
@@ -513,7 +513,7 @@ class OfflineTesseractOcr(private val context: Context) {
             "^[0-9]+(?:st|nd|rd|th|cm|mm|km|kg|mg|gm|ml|Hz|kHz|MHz|kV|mV|kW|MW|px|dp|sp|KB|MB|GB|TB|D|G)$",
             RegexOption.IGNORE_CASE
         )
-        private val REPEATED_IDENTICAL_DIGIT_BURST_REGEX = Regex("([0-9\u09E6-\u09EF])\\1{3,}")
+        private val REPEATED_IDENTICAL_DIGIT_BURST_REGEX = Regex("([1-9\u09E7-\u09EF])\\1{3,}")
         private val LONG_UNFORMATTED_ASCII_DIGITS_REGEX = Regex("^[0-9]{5,}$")
         private val LONG_UNFORMATTED_BN_DIGITS_REGEX = Regex("^[\u09E6-\u09EF]{5,}$")
 
@@ -537,9 +537,13 @@ class OfflineTesseractOcr(private val context: Context) {
             return hasLetterDigitLetter || hasDigitLetterDigit || core.length >= 6
         }
 
+        private val BD_MOBILE_ASCII_REGEX = Regex("^01[3-9][0-9]{8}$")
+        private val BD_MOBILE_BN_REGEX = Regex("^০১[৩-৯][০-৯]{8}$")
+
         /**
          * Detects map/icon dot-cluster digit hallucinations (e.g. "788888", "22907017100", "৪০৮৮২.")
-         * while sparing comma-formatted book numbers (৯৫,৯৬,৯৬০), decimals (০.৪৪), and 4-digit years (১৯৭১, 2024).
+         * while sparing comma-formatted book numbers (৯৫,৯৬,৯৬০), decimals (০.৪৪), 4-digit years (১৯৭১, 2024),
+         * and valid Bangladesh mobile numbers (01712345678 / ০১৭১২৩৪৫৬৭৮).
          */
         internal fun isDigitIconBurstToken(raw: String): Boolean {
             val trimmed = raw.trim()
@@ -547,9 +551,32 @@ class OfflineTesseractOcr(private val context: Context) {
             val core = trimmed.trimEnd('.', ',', ';', ':', '।')
             if (core.length < 4) return false
             if (core.contains('.')) return false
+            if (BD_MOBILE_ASCII_REGEX.matches(core) || BD_MOBILE_BN_REGEX.matches(core)) return false
             if (REPEATED_IDENTICAL_DIGIT_BURST_REGEX.containsMatchIn(core)) return true
             if (LONG_UNFORMATTED_ASCII_DIGITS_REGEX.matches(core)) return true
             if (LONG_UNFORMATTED_BN_DIGITS_REGEX.matches(core)) return true
+            return false
+        }
+
+        /**
+         * Stricter post-processing check used when word confidence is unavailable:
+         * only strips unmistakable icon/dot hallucinations (4+ identical repeated digits,
+         * 8+ non-phone unformatted digits, or 5+ digits with a stray trailing ASCII period),
+         * so real printed 5-7 digit textbook/roll/amount numbers are never accidentally deleted.
+         */
+        internal fun isUnambiguousDigitBurstWithoutConf(raw: String): Boolean {
+            val trimmed = raw.trim()
+            if (trimmed.contains(',') || trimmed.contains('/') || trimmed.contains('-')) return false
+            val hasTrailingAsciiDot = trimmed.endsWith('.')
+            val core = trimmed.trimEnd('.', ',', ';', ':', '।')
+            if (core.length < 5) return false
+            if (core.contains('.')) return false
+            if (BD_MOBILE_ASCII_REGEX.matches(core) || BD_MOBILE_BN_REGEX.matches(core)) return false
+            if (REPEATED_IDENTICAL_DIGIT_BURST_REGEX.containsMatchIn(core)) return true
+            val allAsciiDigits = core.all { it in '0'..'9' }
+            val allBnDigits = core.all { it in '\u09E6'..'\u09EF' }
+            if ((allAsciiDigits || allBnDigits) && core.length >= 8) return true
+            if ((allAsciiDigits || allBnDigits) && hasTrailingAsciiDot && core.length >= 5) return true
             return false
         }
 
@@ -669,9 +696,13 @@ class OfflineTesseractOcr(private val context: Context) {
                     }
 
                     // 3. Guard Bengali-context lines against Tesseract ben+eng Latin & map-icon digit hallucinations
-                    if (isBengaliMode && lineHasBengali && isDigitIconBurstToken(t) && w.conf < 94f) {
-                        keep[i] = false
-                        continue
+                    if (isBengaliMode && lineHasBengali && isDigitIconBurstToken(t)) {
+                        val isRepeatedDotBurst = REPEATED_IDENTICAL_DIGIT_BURST_REGEX.containsMatchIn(t)
+                        val minConf = if (isRepeatedDotBurst) 90f else 80f
+                        if (w.conf < minConf) {
+                            keep[i] = false
+                            continue
+                        }
                     }
                     if (isBengaliMode && lineHasBengali && isLatinToken(t)) {
                         val core = t.trim { !it.isLetterOrDigit() }
@@ -746,9 +777,9 @@ class OfflineTesseractOcr(private val context: Context) {
                                 core !in SAFE_EDGE_SHORT_BN_WORDS
                             val isEdgeNumeral = ISOLATED_NUMERAL_WITH_DOT_REGEX.matches(w.text)
 
-                            if (neighborDropped && (isEdgeNumeral || isShortBnEdge) && w.conf < 88f) {
+                            if (neighborDropped && (isEdgeNumeral || isShortBnEdge) && w.conf < 72f) {
                                 keep[edgeIdx] = false
-                            } else if ((edgeIdx == 0 || edgeIdx == lineWords.lastIndex) && isShortBnEdge && w.conf < 76f) {
+                            } else if ((edgeIdx == 0 || edgeIdx == lineWords.lastIndex) && isShortBnEdge && w.conf < 52f) {
                                 keep[edgeIdx] = false
                             }
                         }
@@ -818,10 +849,10 @@ class OfflineTesseractOcr(private val context: Context) {
                     }
                 }
 
-                // Page-wide orphan artwork/margin noise guard (applies to English-dominant & Bengali pages alike)
+                // Page-wide orphan artwork/margin noise guard (conservative so real short headings survive)
                 if (c.tokenCount <= 2 &&
                     text.length <= 6 &&
-                    c.lineConf < 75f &&
+                    c.lineConf < 55f &&
                     !endsWithStop &&
                     !isValidListOrHeaderMarker &&
                     !PURE_PAGE_NUMBER_REGEX.matches(text)
@@ -864,10 +895,11 @@ class OfflineTesseractOcr(private val context: Context) {
             val iconBurstCount = words.count { w ->
                 isMixedAlnumGarbageToken(w.text) || isDigitIconBurstToken(w.text)
             }
-            return avgConf < 82f ||
+            val allShortLowConf = words.all { it.text.length <= 2 && it.conf < 65f }
+            return avgConf < 64f ||
                 latinGibberishCount >= 2 ||
                 iconBurstCount >= 1 ||
-                words.all { it.text.length <= 2 } ||
+                allShortLowConf ||
                 words.any { w ->
                     w.text.any { it in CORRUPT_SYMBOLS || it == '=' || it == '<' || it == '>' || it == '|' || it == '_' || it == '$' || it == '\\' }
                 }
